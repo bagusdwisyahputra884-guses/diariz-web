@@ -545,7 +545,14 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname.startsWith('/api/')) return await api(req, res, url);
     let file = path.join(PUBLIC, url.pathname === '/' ? 'index.html' : url.pathname);
     if (!file.startsWith(PUBLIC) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(PUBLIC, 'index.html');
-    res.writeHead(200, { 'Content-Type': (MIME[path.extname(file)] || 'text/plain') + '; charset=utf-8' });
+    const ext = path.extname(file).toLowerCase();
+    res.writeHead(200, { 'Content-Type': (MIME[ext] || 'text/plain') + (ext === '.jpg' || ext === '.png' ? '' : '; charset=utf-8') });
+    if (ext === '.jpg' || ext === '.png') {
+      const data = fs.readFileSync(file);
+      const isBinary = ext === '.jpg' ? (data[0] === 0xff && data[1] === 0xd8) : (data[0] === 0x89 && data[1] === 0x50);
+      // Di repo GitHub foto disimpan sebagai teks base64; decode saat disajikan.
+      return res.end(isBinary ? data : Buffer.from(data.toString('utf8').trim(), 'base64'));
+    }
     fs.createReadStream(file).pipe(res);
   } catch (e) { console.error(e); json(res, 500, { error: 'Terjadi kesalahan server.' }); }
 });
