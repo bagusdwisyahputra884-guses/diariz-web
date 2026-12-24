@@ -87,7 +87,14 @@ const db = USE_TURSO ? {
 
 async function ensureColumn(table, column, definition) {
   const cols = (await db.all(`PRAGMA table_info(${table})`)).map(c => c.name);
-  if (!cols.includes(column)) await db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  if (cols.includes(column)) return;
+  try {
+    await db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  } catch (e) {
+    // Instance lain bisa menambahkan kolom yang sama di saat bersamaan
+    // (mis. beberapa fungsi Vercel inisialisasi ke Turso yang sama).
+    if (!/duplicate column|already exists/i.test(String((e && e.message) || e))) throw e;
+  }
 }
 
 // ---------- util ----------
