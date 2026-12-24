@@ -35,15 +35,15 @@ const COLOR_HEX = { Navy: '#17253d', Putih: '#ffffff', Hitam: '#1c1c1c', Maroon:
 // Foto asli kiriman Bagus per varian warna. Warna tanpa foto khusus memakai
 // foto utama produk agar tidak pernah tampil gambar kosong.
 const PRODUCT_COLOR_IMAGES = {
-  1: { Navy: 'images/classic-navy-model.jpg', Hitam: 'images/variants/plain-black-model.jpg',
-       Maroon: 'images/variants/plain-maroon-model.jpg', Olive: 'images/variants/plain-olive-model.jpg',
-       Krem: 'images/cream-tee-model.jpg' },
-  2: { Krem: 'images/cream-tee-model.jpg', Putih: 'images/sablon-flatlay.jpg', Navy: 'images/plain-navy-model.jpg' },
-  3: { Putih: 'images/sablon-flatlay.jpg', Navy: 'images/plain-navy-model.jpg',
-       Hitam: 'images/variants/plain-black-model.jpg', Maroon: 'images/variants/plain-maroon-model.jpg',
-       Olive: 'images/variants/plain-olive-model.jpg', Krem: 'images/cream-tee-model.jpg' },
-  4: { Putih: 'images/white-orange-model.jpg', Krem: 'images/cream-tee-model.jpg' },
-  5: { Navy: 'images/navy-hoodie-back.jpg', Abu: 'images/variants/hoodie-grey-back.jpg' },
+  1: { Navy: 'foto/classic-navy-model.jpg', Hitam: 'foto/variants/plain-black-model.jpg',
+       Maroon: 'foto/variants/plain-maroon-model.jpg', Olive: 'foto/variants/plain-olive-model.jpg',
+       Krem: 'foto/cream-tee-model.jpg' },
+  2: { Krem: 'foto/cream-tee-model.jpg', Putih: 'foto/sablon-flatlay.jpg', Navy: 'foto/plain-navy-model.jpg' },
+  3: { Putih: 'foto/sablon-flatlay.jpg', Navy: 'foto/plain-navy-model.jpg',
+       Hitam: 'foto/variants/plain-black-model.jpg', Maroon: 'foto/variants/plain-maroon-model.jpg',
+       Olive: 'foto/variants/plain-olive-model.jpg', Krem: 'foto/cream-tee-model.jpg' },
+  4: { Putih: 'foto/white-orange-model.jpg', Krem: 'foto/cream-tee-model.jpg' },
+  5: { Navy: 'foto/navy-hoodie-back.jpg', Abu: 'foto/variants/hoodie-grey-back.jpg' },
 };
 function productColorImage(p, color) {
   return (PRODUCT_COLOR_IMAGES[p.id] || {})[color] || p.image;
@@ -308,9 +308,9 @@ async function viewHome() {
     <div class="hero-media">
       <span class="hero-shape orange" aria-hidden="true"></span>
       <span class="hero-shape navy" aria-hidden="true"></span>
-      <img class="hero-main" src="images/classic-navy-model.jpg" alt="Model memakai kaos navy DIARIZ CLOTHING" fetchpriority="high">
-      <a class="hero-float f1" href="#/produk/4"><img src="images/white-orange-model.jpg" alt="White Tee Orange Print"><span>White Tee Orange Print</span></a>
-      <a class="hero-float f2" href="#/produk/5"><img src="images/navy-hoodie-back.jpg" alt="Navy Hoodie Custom"><span>Navy Hoodie Custom</span></a>
+      <img class="hero-main" src="foto/classic-navy-model.jpg" alt="Model memakai kaos navy DIARIZ CLOTHING" fetchpriority="high">
+      <a class="hero-float f1" href="#/produk/4"><img src="foto/white-orange-model.jpg" alt="White Tee Orange Print"><span>White Tee Orange Print</span></a>
+      <a class="hero-float f2" href="#/produk/5"><img src="foto/navy-hoodie-back.jpg" alt="Navy Hoodie Custom"><span>Navy Hoodie Custom</span></a>
     </div>
   </div></section>
 
@@ -351,12 +351,12 @@ async function viewHome() {
     <h2>Customer Testimoni</h2>
     <div class="testi-grid">
       <figure class="testi-card reveal">
-        <img src="images/testimoni-1.jpg" alt="Foto pelanggan 3 CEO Bersatu" loading="lazy">
+        <img src="foto/testimoni-1.jpg" alt="Foto pelanggan 3 CEO Bersatu" loading="lazy">
         <div><blockquote>"Kualitas sablon kustom di DIARIZ gokil banget! cocok buat di pakai kita para CEO."</blockquote>
         <figcaption><b>3 CEO Bersatu</b><span>Sudirman &amp; Garut — PT Makmur Jaya</span></figcaption></div>
       </figure>
       <figure class="testi-card reveal">
-        <img src="images/testimoni-2.jpg" alt="Foto Bagus Dwi syahputra" loading="lazy">
+        <img src="foto/testimoni-2.jpg" alt="Foto Bagus Dwi syahputra" loading="lazy">
         <div><blockquote>"Paling suka sama bahan baju dan desain bajunya, pokoknya mantap."</blockquote>
         <figcaption><b style="text-transform:none">Bagus Dwi syahputra</b><span>Tangerang___CEO PT.GUSES ABADI</span></figcaption></div>
       </figure>
@@ -833,8 +833,8 @@ async function viewReviews(id) {
         ${r.title ? `<p style="font-weight:800;color:var(--navy);margin-bottom:4px">${esc(r.title)}</p>` : ''}
         <p>${esc(r.comment)}</p>
         ${filter !== 'foto' && i === 0 ? `<div style="display:flex;gap:12px;margin:14px 0">
-          <img src="images/classic-navy-model.jpg" alt="Foto ulasan pelanggan" style="width:110px;height:110px;object-fit:cover;border-radius:12px" loading="lazy">
-          <img src="images/plain-navy-model.jpg" alt="Foto ulasan pelanggan" style="width:110px;height:110px;object-fit:cover;border-radius:12px" loading="lazy">
+          <img src="foto/classic-navy-model.jpg" alt="Foto ulasan pelanggan" style="width:110px;height:110px;object-fit:cover;border-radius:12px" loading="lazy">
+          <img src="foto/plain-navy-model.jpg" alt="Foto ulasan pelanggan" style="width:110px;height:110px;object-fit:cover;border-radius:12px" loading="lazy">
         </div>` : ''}
         ${r.reply ? `<div class="alert" style="margin:14px 0">${icon('info')}<span><b>Balasan DIARIZ:</b> ${esc(r.reply)}</span></div>` : ''}
         <button class="helpful-btn" data-helpful="${r.id}">Membantu (${num(r.helpful)})</button>
@@ -1304,7 +1304,7 @@ async function viewOrderSuccess(orderId, isCustom = false) {
       <div class="kv"><span>Pengiriman</span><b>Gratis</b></div>
       <div class="total-row"><span style="font-weight:700;color:var(--navy)">Total</span>
         <span><b>${rpSpace(total)}</b><span class="note" style="display:block">Harga final setelah desain diverifikasi. Sudah termasuk pajak.</span></span></div>`;
-    itemsHtml = `<div class="order-item"><img src="images/sablon-flatlay.jpg" alt="DIARIZ Sablon Kustom">
+    itemsHtml = `<div class="order-item"><img src="foto/sablon-flatlay.jpg" alt="DIARIZ Sablon Kustom">
       <div><b>DIARIZ Sablon Kustom — ${esc(c.color.toLowerCase())}</b><span>Ukuran ${esc(c.size)} · ${esc(c.color.toLowerCase())} · ${c.qty} barang</span></div>
       <span class="price">${rp(c.unit_price)}</span></div>`;
   } else {
@@ -1421,7 +1421,7 @@ async function viewOrders() {
       return `<article class="order-card">
         <div class="order-card-head"><div><b>#${esc(c.code)}</b><span>${fmtDate(c.created_at)}</span></div>
         <span class="status ${cls}">${esc(label)}</span></div>
-        <div class="order-item"><img src="images/sablon-flatlay.jpg" alt="Sablon kustom">
+        <div class="order-item"><img src="foto/sablon-flatlay.jpg" alt="Sablon kustom">
           <div><b>${esc(c.garment)}</b><span>${c.qty} barang · ${esc(c.print_type)} · ${esc(c.color)} / ${esc(c.size)}</span></div>
         </div>
         <div class="order-card-foot">
@@ -1751,14 +1751,14 @@ function customSteps(active = 1) {
     `<div class="custom-step ${i + 1 === active ? 'on' : ''}"><b>${i + 1}</b><span>${s}</span></div>`).join('')}</div>`;
 }
 function customImage(draft) {
-  if (draft.garment === 'Hoodie Premium') return draft.color === 'Abu' ? 'images/variants/hoodie-grey-back.jpg' : 'images/navy-hoodie-back.jpg';
-  if (draft.color === 'Navy') return 'images/plain-navy-model.jpg';
-  if (draft.color === 'Hitam') return 'images/variants/plain-black-model.jpg';
-  if (draft.color === 'Maroon') return 'images/variants/plain-maroon-model.jpg';
-  if (draft.color === 'Olive') return 'images/variants/plain-olive-model.jpg';
-  if (draft.color === 'Krem') return 'images/cream-tee-model.jpg';
-  if (draft.color === 'Putih') return 'images/sablon-flatlay.jpg';
-  return 'images/sablon-flatlay.jpg';
+  if (draft.garment === 'Hoodie Premium') return draft.color === 'Abu' ? 'foto/variants/hoodie-grey-back.jpg' : 'foto/navy-hoodie-back.jpg';
+  if (draft.color === 'Navy') return 'foto/plain-navy-model.jpg';
+  if (draft.color === 'Hitam') return 'foto/variants/plain-black-model.jpg';
+  if (draft.color === 'Maroon') return 'foto/variants/plain-maroon-model.jpg';
+  if (draft.color === 'Olive') return 'foto/variants/plain-olive-model.jpg';
+  if (draft.color === 'Krem') return 'foto/cream-tee-model.jpg';
+  if (draft.color === 'Putih') return 'foto/sablon-flatlay.jpg';
+  return 'foto/sablon-flatlay.jpg';
 }
 function shirtPreviewHtml(draft, { editor = false } = {}) {
   const tint = ''; // foto varian asli sudah berwarna, tanpa filter tint
@@ -2293,7 +2293,7 @@ async function viewCustomPayment(id) {
     codeLabel: '#' + c.code, total: c.total, method: 'BCA Virtual Account', backHref: '#/sablon/estimasi',
     summaryRows: estimateRowsHtml(draftLike, c.estimate),
     productHtml: `<div class="order-item" style="border:0;padding:10px 0">
-      <img src="images/sablon-flatlay.jpg" alt="DIARIZ Sablon Kustom">
+      <img src="foto/sablon-flatlay.jpg" alt="DIARIZ Sablon Kustom">
       <div><b>${esc(c.garment)}</b><span>${esc(c.color)} / ${esc(c.size)} · ${c.qty} pcs · ${esc(c.print_type)}</span></div>
       <span class="price">${rp(c.unit_price)}</span></div>
       <p class="small muted">${esc(c.project_name || c.design_text || 'Sablon kustom')} · ${esc(c.position)} · ${esc(c.print_size)}</p>`,
@@ -2745,7 +2745,7 @@ function authSide({ eyebrow = 'Selamat datang di DIARIZ', title, text, stats = f
     <div class="auth-benefit"><i>${icon('bag')}</i><div><b>Pantau pesanan</b><span>Status pesanan diperbarui secara otomatis.</span></div></div>
     <div class="auth-benefit"><i>${icon('palette')}</i><div><b>Simpan desain</b><span>Gunakan ulang desain sablon favoritmu.</span></div></div>
     <div class="auth-benefit"><i>${icon('shield')}</i><div><b>Promo khusus</b><span>Nikmati penawaran eksklusif anggota.</span></div></div>`;
-  return `<aside class="auth-side" ${photo ? `style="background-image:linear-gradient(180deg,rgba(23,37,61,.08),rgba(23,37,61,.88)),url('images/classic-navy-model.jpg');background-size:cover;background-position:center 24%;justify-content:flex-end;min-height:620px"` : ''}>
+  return `<aside class="auth-side" ${photo ? `style="background-image:linear-gradient(180deg,rgba(23,37,61,.08),rgba(23,37,61,.88)),url('foto/classic-navy-model.jpg');background-size:cover;background-position:center 24%;justify-content:flex-end;min-height:620px"` : ''}>
     <p class="eyebrow" ${photo ? 'style="align-self:flex-start;background:#fff;color:var(--navy);border-radius:999px;padding:8px 14px;margin-bottom:auto"' : ''}>${esc(eyebrow)}</p>
     <h2>${esc(title)}</h2>
     <p>${esc(text)}</p>
@@ -3216,7 +3216,7 @@ async function viewAdminProductForm(id = null) {
   const p = id ? await api('/api/admin/products/' + id) : {
     name: '', sku: '', category: 'Kaos Katun 30s', filter_category: 'Kaos pria', price: 99000,
     compare_price: 0, price_label: '', stock: 0, sizes: 'S,M,L,XL,XXL', colors: 'Navy,Hitam,Maroon,Olive,Krem',
-    image: 'images/classic-navy-model.jpg', badge: '', description: '', status: 'aktif', weight: 200,
+    image: 'foto/classic-navy-model.jpg', badge: '', description: '', status: 'aktif', weight: 200,
   };
   const images = ['classic-navy-model.jpg', 'plain-navy-model.jpg', 'white-orange-model.jpg', 'cream-tee-model.jpg', 'sablon-flatlay.jpg', 'navy-hoodie-back.jpg', 'paket-komunitas.jpg', 'variants/plain-black-model.jpg', 'variants/plain-maroon-model.jpg', 'variants/plain-olive-model.jpg', 'variants/hoodie-grey-back.jpg'];
   adminShell('produk', id ? 'Edit Produk' : 'Tambah Produk', id ? 'Edit produk' : 'Tambah produk baru',
@@ -3257,7 +3257,7 @@ async function viewAdminProductForm(id = null) {
           <div class="field"><label class="flabel" for="pfColors">Warna tersedia</label>
             <input id="pfColors" type="text" value="${esc(p.colors)}" placeholder="Navy,Hitam,Maroon,Olive,Krem"></div>
           <div class="field span2"><label class="flabel" for="pfImage">Foto produk dari desain</label>
-            <select id="pfImage">${images.map(img => `<option value="images/${img}" ${p.image === 'images/' + img ? 'selected' : ''}>${img}</option>`).join('')}</select></div>
+            <select id="pfImage">${images.map(img => `<option value="foto/${img}" ${p.image === 'foto/' + img ? 'selected' : ''}>${img}</option>`).join('')}</select></div>
           <div class="field span2"><label class="flabel" for="pfDescription">Deskripsi</label>
             <textarea id="pfDescription" placeholder="Bahan, potongan, dan keunggulan produk…">${esc(p.description || '')}</textarea></div>
         </div>

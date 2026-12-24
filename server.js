@@ -30,6 +30,7 @@ ensureColumn('orders','note',"TEXT DEFAULT ''");
 ensureColumn('orders','payment_method',"TEXT DEFAULT 'BCA Virtual Account'");
 ensureColumn('custom_print_requests','design_file',"TEXT DEFAULT ''");
 ensureColumn('custom_print_requests','project_name',"TEXT DEFAULT ''");
+try { db.exec("UPDATE products SET image = REPLACE(image, 'images/', 'foto/') WHERE image LIKE 'images/%'"); } catch {}
 
 // ---------- util ----------
 const hash = (pw) => { const s = crypto.randomBytes(16).toString('hex'); return s + ':' + crypto.scryptSync(pw, s, 64).toString('hex'); };
@@ -58,12 +59,12 @@ function seed() {
   insU.run('Sari Wulandari', 'sari@contoh.id', '0812-1111-2222', 'Bogor', hash('pelanggan123'), 'pelanggan');
 
   const products = [
-    ['DRZ-CT-NV','DIARIZ Classic Tee — Navy','Kaos Katun 30s','Kaos pria',99000,120000,'',332,'S,M,L,XL,XXL','Navy,Hitam,Maroon,Olive,Krem','images/classic-navy-model.jpg','Terlaris',4.9,128,560,200,'DIARIZ Classic Tee berbahan Cotton Combed 30s yang lembut, ringan, dan menyerap keringat. Potongan reguler dengan kerah rib menjaga bentuk tetap rapi untuk aktivitas harian.'],
-    ['DRZ-GT-WH','DIARIZ Geometric Tee — White','Kaos Grafis','Kaos pria',99000,0,'',170,'S,M,L,XL,XXL','Krem,Putih,Navy','images/cream-tee-model.jpg','',4.8,128,410,200,'Kaos grafis geometris berbahan Cotton Combed 30s yang lembut, ringan, dan menyerap keringat. Potongan reguler dengan kerah rib menjaga bentuk tetap rapi untuk aktivitas harian.'],
-    ['DRZ-SC-30','Sablon Custom Cotton 30s','Sablon Satuan','Sablon kustom',85000,0,'Mulai',360,'S,M,L,XL,XXL','Putih,Navy,Hitam,Maroon,Olive,Krem','images/sablon-flatlay.jpg','Kustom',4.9,128,890,200,'Sablon kustom satuan hingga grosir di kaos Cotton Combed 30s. Unggah desainmu, tim kami memeriksa kualitas file sebelum produksi.'],
-    ['DRZ-OP-WH','White Tee Orange Print','Kaos Grafis','Kaos wanita',99000,115000,'',100,'S,M,L,XL,XXL','Putih,Krem','images/white-orange-model.jpg','',4.7,128,320,200,'Kaos putih dengan grafis oranye khas DIARIZ berbahan Cotton Combed 30s yang lembut, ringan, dan menyerap keringat. Potongan reguler dengan kerah rib menjaga bentuk tetap rapi untuk aktivitas harian.'],
-    ['DRZ-HD-NV','Navy Hoodie Custom','Hoodie Premium','Hoodie',189000,0,'',69,'S,M,L,XL,XXL','Navy,Abu','images/navy-hoodie-back.jpg','Baru',4.9,128,210,600,'Hoodie premium navy yang bisa dikustom dengan sablon atau bordir. Bahan fleece tebal dan hangat dengan kantong kanguru.'],
-    ['DRZ-PK-30','Paket Sablon Komunitas','Sablon Grosir','Sablon kustom',69000,0,'Mulai',240,'S,M,L,XL,XXL','Putih,Navy,Hitam,Khaki,Army','images/paket-komunitas.jpg','',5.0,128,1200,200,'Paket sablon grosir untuk komunitas, kelas, dan acara. Desain diperiksa tim produksi sebelum dicetak.'],
+    ['DRZ-CT-NV','DIARIZ Classic Tee — Navy','Kaos Katun 30s','Kaos pria',99000,120000,'',332,'S,M,L,XL,XXL','Navy,Hitam,Maroon,Olive,Krem','foto/classic-navy-model.jpg','Terlaris',4.9,128,560,200,'DIARIZ Classic Tee berbahan Cotton Combed 30s yang lembut, ringan, dan menyerap keringat. Potongan reguler dengan kerah rib menjaga bentuk tetap rapi untuk aktivitas harian.'],
+    ['DRZ-GT-WH','DIARIZ Geometric Tee — White','Kaos Grafis','Kaos pria',99000,0,'',170,'S,M,L,XL,XXL','Krem,Putih,Navy','foto/cream-tee-model.jpg','',4.8,128,410,200,'Kaos grafis geometris berbahan Cotton Combed 30s yang lembut, ringan, dan menyerap keringat. Potongan reguler dengan kerah rib menjaga bentuk tetap rapi untuk aktivitas harian.'],
+    ['DRZ-SC-30','Sablon Custom Cotton 30s','Sablon Satuan','Sablon kustom',85000,0,'Mulai',360,'S,M,L,XL,XXL','Putih,Navy,Hitam,Maroon,Olive,Krem','foto/sablon-flatlay.jpg','Kustom',4.9,128,890,200,'Sablon kustom satuan hingga grosir di kaos Cotton Combed 30s. Unggah desainmu, tim kami memeriksa kualitas file sebelum produksi.'],
+    ['DRZ-OP-WH','White Tee Orange Print','Kaos Grafis','Kaos wanita',99000,115000,'',100,'S,M,L,XL,XXL','Putih,Krem','foto/white-orange-model.jpg','',4.7,128,320,200,'Kaos putih dengan grafis oranye khas DIARIZ berbahan Cotton Combed 30s yang lembut, ringan, dan menyerap keringat. Potongan reguler dengan kerah rib menjaga bentuk tetap rapi untuk aktivitas harian.'],
+    ['DRZ-HD-NV','Navy Hoodie Custom','Hoodie Premium','Hoodie',189000,0,'',69,'S,M,L,XL,XXL','Navy,Abu','foto/navy-hoodie-back.jpg','Baru',4.9,128,210,600,'Hoodie premium navy yang bisa dikustom dengan sablon atau bordir. Bahan fleece tebal dan hangat dengan kantong kanguru.'],
+    ['DRZ-PK-30','Paket Sablon Komunitas','Sablon Grosir','Sablon kustom',69000,0,'Mulai',240,'S,M,L,XL,XXL','Putih,Navy,Hitam,Khaki,Army','foto/paket-komunitas.jpg','',5.0,128,1200,200,'Paket sablon grosir untuk komunitas, kelas, dan acara. Desain diperiksa tim produksi sebelum dicetak.'],
   ];
   const insP = db.prepare(`INSERT INTO products(sku,name,category,display_category,filter_category,price,compare_price,price_label,stock,sizes,colors,image,badge,rating,review_count,sold,weight,description) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
   products.forEach(p => insP.run(p[0],p[1],p[2],p[2],p[3],p[4],p[5],p[6],p[7],p[8],p[9],p[10],p[11],p[12],p[13],p[14],p[15],p[16]));
@@ -145,11 +146,11 @@ seed();
 // tanpa menimpa editan admin (hanya mengganti nilai lama bawaan desain).
 (function migratePhotosAndVariants() {
   const catalog = [
-    ['DRZ-CT-NV','images/classic-navy.jpg','images/classic-navy-model.jpg','Navy,Putih,Hitam','Navy,Hitam,Maroon,Olive,Krem','DRZ-CT',{Navy:[4,26,24,18,15],Hitam:[10,18,20,14,9],Maroon:[8,15,17,12,7],Olive:[7,13,15,11,6],Krem:[9,16,18,12,8]}],
-    ['DRZ-GT-WH','images/geometric-white.jpg','images/cream-tee-model.jpg','Putih,Navy,Hitam','Krem,Putih,Navy','DRZ-GT',{Krem:[12,18,22,15,10],Putih:[8,3,16,11,7],Navy:[6,12,14,10,6]}],
-    ['DRZ-SC-30','images/sablon-cotton.jpg','images/sablon-flatlay.jpg','Putih,Navy,Hitam,Khaki,Army','Putih,Navy,Hitam,Maroon,Olive,Krem','DRZ-SC',{Putih:[12,12,12,12,12],Navy:[12,12,12,12,12],Hitam:[12,12,12,12,12],Maroon:[12,12,12,12,12],Olive:[12,12,12,12,12],Krem:[12,12,12,12,12]}],
-    ['DRZ-OP-WH','images/white-orange.jpg','images/white-orange-model.jpg','Putih,Navy,Hitam','Putih,Krem','DRZ-OP',{Putih:[0,10,18,14,8],Krem:[6,12,15,10,7]}],
-    ['DRZ-HD-NV','images/navy-hoodie.jpg','images/navy-hoodie-back.jpg','Navy,Hitam,Putih','Navy,Abu','DRZ-HD',{Navy:[5,8,12,2,6],Abu:[4,9,11,7,5]}],
+    ['DRZ-CT-NV','foto/classic-navy.jpg','foto/classic-navy-model.jpg','Navy,Putih,Hitam','Navy,Hitam,Maroon,Olive,Krem','DRZ-CT',{Navy:[4,26,24,18,15],Hitam:[10,18,20,14,9],Maroon:[8,15,17,12,7],Olive:[7,13,15,11,6],Krem:[9,16,18,12,8]}],
+    ['DRZ-GT-WH','foto/geometric-white.jpg','foto/cream-tee-model.jpg','Putih,Navy,Hitam','Krem,Putih,Navy','DRZ-GT',{Krem:[12,18,22,15,10],Putih:[8,3,16,11,7],Navy:[6,12,14,10,6]}],
+    ['DRZ-SC-30','foto/sablon-cotton.jpg','foto/sablon-flatlay.jpg','Putih,Navy,Hitam,Khaki,Army','Putih,Navy,Hitam,Maroon,Olive,Krem','DRZ-SC',{Putih:[12,12,12,12,12],Navy:[12,12,12,12,12],Hitam:[12,12,12,12,12],Maroon:[12,12,12,12,12],Olive:[12,12,12,12,12],Krem:[12,12,12,12,12]}],
+    ['DRZ-OP-WH','foto/white-orange.jpg','foto/white-orange-model.jpg','Putih,Navy,Hitam','Putih,Krem','DRZ-OP',{Putih:[0,10,18,14,8],Krem:[6,12,15,10,7]}],
+    ['DRZ-HD-NV','foto/navy-hoodie.jpg','foto/navy-hoodie-back.jpg','Navy,Hitam,Putih','Navy,Abu','DRZ-HD',{Navy:[5,8,12,2,6],Abu:[4,9,11,7,5]}],
   ];
   const COLOR_CODE = {Navy:'NV',Putih:'WH',Hitam:'BK',Maroon:'MR',Olive:'OL',Krem:'CR',Abu:'GY'};
   const SIZE_LIST = ['S','M','L','XL','XXL'];
@@ -452,7 +453,7 @@ async function api(req, res, url) {
       if (!Number(b.weight)) return json(res, 400, { error: 'Berat wajib diisi untuk menghitung ongkos kirim.' });
       if (db.prepare('SELECT id FROM products WHERE sku=?').get(b.sku)) return json(res, 409, { error: 'SKU sudah dipakai produk lain.' });
       const r = db.prepare('INSERT INTO products(sku,name,category,display_category,filter_category,price,compare_price,price_label,stock,sizes,colors,image,badge,description,status,weight,rating,review_count) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
-        .run(b.sku, b.name, b.category, b.category, b.filter_category || b.category, Number(b.price), Number(b.compare_price) || 0, b.price_label || '', Number(b.stock) || 0, b.sizes || 'S,M,L,XL,XXL', b.colors || 'Navy,Putih,Hitam', b.image || 'images/classic-navy-model.jpg', b.badge || '', b.description || '', b.status || 'aktif', Number(b.weight), 4.9, 0);
+        .run(b.sku, b.name, b.category, b.category, b.filter_category || b.category, Number(b.price), Number(b.compare_price) || 0, b.price_label || '', Number(b.stock) || 0, b.sizes || 'S,M,L,XL,XXL', b.colors || 'Navy,Putih,Hitam', b.image || 'foto/classic-navy-model.jpg', b.badge || '', b.description || '', b.status || 'aktif', Number(b.weight), 4.9, 0);
       return json(res, 201, db.prepare('SELECT * FROM products WHERE id=?').get(r.lastInsertRowid));
     }
     const apMatch = p.match(/^\/api\/admin\/products\/(\d+)$/);
@@ -546,8 +547,8 @@ const server = http.createServer(async (req, res) => {
   if (rewritten) { url.searchParams.delete('__path'); const qs = url.searchParams.toString(); url = new URL(rewritten + (qs ? '?' + qs : ''), 'http://localhost'); req.url = url.pathname + url.search; }
   try {
     if (url.pathname.startsWith('/api/')) return await api(req, res, url);
-    let file = url.pathname.startsWith('/images/')
-      ? path.join(ROOT, 'assets', url.pathname)
+    let file = url.pathname.startsWith('/foto/')
+      ? path.join(ROOT, 'assets', 'images', url.pathname.slice('/foto/'.length))
       : path.join(PUBLIC, url.pathname === '/' ? 'index.html' : url.pathname);
     if (!(file.startsWith(PUBLIC) || file.startsWith(path.join(ROOT, 'assets'))) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(PUBLIC, 'index.html');
     const ext = path.extname(file).toLowerCase();
