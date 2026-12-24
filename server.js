@@ -38,9 +38,29 @@ const verify = (pw, stored) => { try { const [s,h]=String(stored).split(':'); re
 const code = (p) => { const d=new Date(); const st=String(d.getFullYear()).slice(2)+String(d.getMonth()+1).padStart(2,'0')+String(d.getDate()).padStart(2,'0'); return `${p}-${st}-${Math.floor(1000+Math.random()*9000)}`; };
 const json = (res, status, data) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(data)); };
 const body = (req) => new Promise((resolve) => { let d = ''; req.on('data', c => d += c); req.on('end', () => { try { resolve(d ? JSON.parse(d) : {}); } catch { resolve({}); } }); });
+// Token bertanda tangan (stateless): tetap valid walau request dilayani instance
+// serverless lain yang databasenya baru, misalnya di Vercel.
+const SESSION_SECRET = process.env.SESSION_SECRET || 'diariz-clothing-demo-secret';
+function makeToken(user) {
+  const payload = Buffer.from(JSON.stringify({ id: user.id, email: user.email, role: user.role, exp: Date.now() + 7 * 24 * 3600 * 1000 })).toString('base64url');
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
+  return payload + '.' + sig;
+}
 function authUser(req) {
   const t = (req.headers.authorization || '').replace('Bearer ', '');
   if (!t) return null;
+  if (t.includes('.')) {
+    const [payload, sig] = t.split('.');
+    const expected = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
+    try {
+      if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
+      const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+      if (!data.exp || data.exp < Date.now()) return null;
+      return db.prepare('SELECT * FROM users WHERE id=?').get(data.id)
+        || db.prepare('SELECT * FROM users WHERE email=?').get(data.email || '')
+        || null;
+    } catch { return null; }
+  }
   return db.prepare('SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=?').get(t) || null;
 }
 const pubUser = (u) => u && ({ id: u.id, name: u.name, email: u.email, phone: u.phone, address: u.address, role: u.role });
@@ -229,17 +249,14 @@ async function api(req, res, url) {
     if (db.prepare('SELECT id FROM users WHERE email=?').get(b.email)) return json(res, 409, { error: 'Email sudah terdaftar.' });
     const r = db.prepare('INSERT INTO users(name,email,phone,address,password_hash,role) VALUES(?,?,?,?,?,?)')
       .run(b.name, b.email, b.phone || '', b.address || '', hash(b.password), 'pelanggan');
-    const token = crypto.randomBytes(32).toString('hex');
-    db.prepare('INSERT INTO sessions(token,user_id) VALUES(?,?)').run(token, r.lastInsertRowid);
-    return json(res, 201, { token, user: pubUser(db.prepare('SELECT * FROM users WHERE id=?').get(r.lastInsertRowid)) });
+    const newUser = db.prepare('SELECT * FROM users WHERE id=?').get(r.lastInsertRowid);
+    return json(res, 201, { token: makeToken(newUser), user: pubUser(newUser) });
   }
   if (p === '/api/auth/login' && m === 'POST') {
     const b = await body(req);
     const u = db.prepare('SELECT * FROM users WHERE email=? OR name=?').get(b.email || '', b.email || '');
     if (!u || !verify(b.password || '', u.password_hash)) return json(res, 401, { error: 'Email atau kata sandi salah.' });
-    const token = crypto.randomBytes(32).toString('hex');
-    db.prepare('INSERT INTO sessions(token,user_id) VALUES(?,?)').run(token, u.id);
-    return json(res, 200, { token, user: pubUser(u) });
+    return json(res, 200, { token: makeToken(u), user: pubUser(u) });
   }
   if (p === '/api/auth/forgot' && m === 'POST') {
     const b = await body(req);
