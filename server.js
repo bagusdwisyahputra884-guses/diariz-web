@@ -546,8 +546,10 @@ const server = http.createServer(async (req, res) => {
   if (rewritten) { url.searchParams.delete('__path'); const qs = url.searchParams.toString(); url = new URL(rewritten + (qs ? '?' + qs : ''), 'http://localhost'); req.url = url.pathname + url.search; }
   try {
     if (url.pathname.startsWith('/api/')) return await api(req, res, url);
-    let file = path.join(PUBLIC, url.pathname === '/' ? 'index.html' : url.pathname);
-    if (!file.startsWith(PUBLIC) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(PUBLIC, 'index.html');
+    let file = url.pathname.startsWith('/images/')
+      ? path.join(ROOT, 'assets', url.pathname)
+      : path.join(PUBLIC, url.pathname === '/' ? 'index.html' : url.pathname);
+    if (!(file.startsWith(PUBLIC) || file.startsWith(path.join(ROOT, 'assets'))) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(PUBLIC, 'index.html');
     const ext = path.extname(file).toLowerCase();
     res.writeHead(200, { 'Content-Type': (MIME[ext] || 'text/plain') + (ext === '.jpg' || ext === '.png' ? '' : '; charset=utf-8') });
     if (ext === '.jpg' || ext === '.png') {
