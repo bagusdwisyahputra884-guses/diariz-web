@@ -163,16 +163,178 @@ function initReveal() {
   els.forEach(e => io.observe(e));
 }
 
+
+/* ---------- penyimpanan lokal demo serverless ----------
+   Di Vercel, SQLite /tmp dapat berbeda antar-instance. Keranjang dan
+   pesanan terakhir karena itu disimpan di browser sebagai sumber tampilan
+   utama, lalu disinkronkan ke API secara best-effort. Ini membuat demo
+   stabil, tetapi bukan pengganti database persisten untuk admin. */
+const LOCAL_CART_KEY = 'diariz_cart_v1';
+const LOCAL_CART_INIT_KEY = 'diariz_cart_initialized_v1';
+const LOCAL_ACCOUNT_KEY = 'diariz_local_account_v1';
+const LOCAL_ORDERS_KEY = 'diariz_local_orders_v1';
+const PRODUCT_CACHE_KEY = 'diariz_product_cache_v1';
+function readLocalJson(key, fallback) {
+  try { const value = JSON.parse(localStorage.getItem(key) || 'null'); return value ?? fallback; }
+  catch { return fallback; }
+}
+function writeLocalJson(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch {}
+}
+function cartItemKey(item) {
+  return `${Number(item.product_id)}|${item.size || 'L'}|${item.color || ''}`;
+}
+function normalizeCartItem(raw) {
+  if (!raw || !Number(raw.product_id)) return null;
+  const item = {
+    product_id: Number(raw.product_id),
+    name: String(raw.name || raw.product_name || 'Produk DIARIZ'),
+    price: Math.max(0, Number(raw.price) || 0),
+    image: String(raw.image || ''),
+    size: String(raw.size || 'L'),
+    color: String(raw.color || ''),
+    qty: Math.max(1, Math.min(999, Number(raw.qty) || 1)),
+  };
+  item.id = cartItemKey(item);
+  item.key = item.id;
+  return item;
+}
+function getLocalCart() {
+  const rows = readLocalJson(LOCAL_CART_KEY, []);
+  return Array.isArray(rows) ? rows.map(normalizeCartItem).filter(Boolean) : [];
+}
+function saveLocalCart(items) {
+  const clean = (items || []).map(normalizeCartItem).filter(Boolean);
+  writeLocalJson(LOCAL_CART_KEY, clean);
+  try { localStorage.setItem(LOCAL_CART_INIT_KEY, '1'); } catch {}
+  updateCartBadge();
+  return clean;
+}
+function cacheProduct(product) {
+  if (!product || !Number(product.id)) return product;
+  const cache = readLocalJson(PRODUCT_CACHE_KEY, {});
+  cache[product.id] = {
+    id: Number(product.id), name: product.name, price: Number(product.price) || 0,
+    image: product.image || '', colors: product.colors || '', sizes: product.sizes || '',
+  };
+  writeLocalJson(PRODUCT_CACHE_KEY, cache);
+  return product;
+}
+function cachedProduct(id) {
+  const cache = readLocalJson(PRODUCT_CACHE_KEY, {});
+  return cache && typeof cache === 'object' ? cache[id] : null;
+}
+async function syncCartAddBestEffort(item, qtyDelta = item.qty) {
+  if (!me || !token) return;
+  try {
+    await api('/api/cart', { method: 'POST', body: {
+      product_id: item.product_id, size: item.size, color: item.color, qty: qtyDelta,
+    } });
+  } catch { /* tampilan lokal tetap menjadi sumber utama */ }
+}
+async function syncCartItemBestEffort(item) {
+  if (!me || !token) return;
+  try {
+    const serverItems = await api('/api/cart');
+    const found = serverItems.find(i => Number(i.product_id) === item.product_id && i.size === item.size && i.color === item.color);
+    if (found) await api('/api/cart/' + found.id, { method: 'PUT', body: { qty: item.qty, size: item.size, color: item.color } });
+    else await api('/api/cart', { method: 'POST', body: { product_id: item.product_id, size: item.size, color: item.color, qty: item.qty } });
+  } catch { /* best-effort saja */ }
+}
+async function syncCartRemoveBestEffort(item) {
+  if (!me || !token) return;
+  try {
+    const serverItems = await api('/api/cart');
+    const found = serverItems.find(i => Number(i.product_id) === item.product_id && i.size === item.size && i.color === item.color);
+    if (found) await api('/api/cart/' + found.id, { method: 'DELETE' });
+  } catch { /* best-effort saja */ }
+}
+async function hydrateCartFromServerIfNeeded() {
+  if (!me || !token) return getLocalCart();
+  let initialized = false;
+  try { initialized = localStorage.getItem(LOCAL_CART_INIT_KEY) === '1'; } catch {}
+  if (initialized) return getLocalCart();
+  try {
+    const serverItems = await api('/api/cart');
+    return saveLocalCart(serverItems.map(i => ({ ...i, image: productColorImage({ id: i.product_id, image: i.image }, i.color) })));
+  } catch {
+    try { localStorage.setItem(LOCAL_CART_INIT_KEY, '1'); } catch {}
+    return getLocalCart();
+  }
+}
+function addToLocalCart(product, { size = 'L', color = '', qty = 1 } = {}) {
+  const chosenColor = color || String(product.colors || '').split(',')[0]?.trim() || '';
+  const incoming = normalizeCartItem({
+    product_id: product.id, name: product.name, price: product.price,
+    image: productColorImage(product, chosenColor), size, color: chosenColor, qty,
+  });
+  const items = getLocalCart();
+  const found = items.find(i => i.key === incoming.key);
+  if (found) {
+    found.qty = Math.min(999, found.qty + incoming.qty);
+    Object.assign(found, { name: incoming.name, price: incoming.price, image: incoming.image });
+  } else items.push(incoming);
+  saveLocalCart(items);
+  return found || incoming;
+}
+function getLocalOrders() {
+  const rows = readLocalJson(LOCAL_ORDERS_KEY, []);
+  return Array.isArray(rows) ? rows.filter(o => o && o.id && o.code) : [];
+}
+function saveLocalOrder(order) {
+  if (!order || !order.id) return order;
+  const normalized = {
+    ...order,
+    items: (order.items || []).map(i => ({
+      product_id: Number(i.product_id) || null,
+      product_name: i.product_name || i.name || 'Produk DIARIZ',
+      name: i.name || i.product_name || 'Produk DIARIZ',
+      image: i.image || '', size: i.size || 'L', color: i.color || '',
+      price: Number(i.price) || 0, qty: Math.max(1, Number(i.qty) || 1),
+    })),
+    created_at: order.created_at || new Date().toISOString(),
+  };
+  const orders = getLocalOrders().filter(o => String(o.id) !== String(normalized.id) && o.code !== normalized.code);
+  orders.unshift(normalized);
+  writeLocalJson(LOCAL_ORDERS_KEY, orders.slice(0, 30));
+  writeLocalJson('diariz_last_order_v1', normalized);
+  return normalized;
+}
+function findLocalOrder(id) {
+  return getLocalOrders().find(o => String(o.id) === String(id)) || null;
+}
+function rememberLocalAccount(data) {
+  if (!data?.token || !data?.user?.email || data.user.role === 'admin') return;
+  writeLocalJson(LOCAL_ACCOUNT_KEY, { token: data.token, user: data.user, saved_at: new Date().toISOString() });
+}
+function tokenExpiry(value) {
+  try {
+    const payload = String(value || '').split('.')[0].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = payload + '='.repeat((4 - payload.length % 4) % 4);
+    return Number(JSON.parse(atob(padded)).exp) || 0;
+  } catch { return 0; }
+}
+function restoreLocalAccount(email) {
+  const saved = readLocalJson(LOCAL_ACCOUNT_KEY, null);
+  if (!saved?.token || !saved?.user) return null;
+  if (String(saved.user.email || '').toLowerCase() !== String(email || '').trim().toLowerCase()) return null;
+  if (tokenExpiry(saved.token) <= Date.now()) return null;
+  return saved;
+}
+
 /* ---------- sesi & header ---------- */
 function saveSession(data) {
   token = data.token; me = data.user;
   localStorage.setItem('diariz_token', token);
   localStorage.setItem('diariz_user', JSON.stringify(me));
-  renderAuth(); loadFavorites(); updateCartBadge();
+  rememberLocalAccount(data);
+  renderAuth(); loadFavorites(); updateCartBadge(); hydrateCartFromServerIfNeeded();
 }
 function logout(toAdmin = false) {
   token = ''; me = null; favIds = new Set();
   localStorage.removeItem('diariz_token'); localStorage.removeItem('diariz_user');
+  // Keranjang lokal dan akun lokal sengaja dipertahankan agar demo tidak
+  // kehilangan isi keranjang hanya karena keluar/masuk lagi.
   renderAuth(); updateCartBadge();
   toast(toAdmin ? 'Kamu sudah keluar dari admin.' : 'Kamu sudah keluar. Sampai jumpa!');
   location.hash = '#/';
@@ -208,16 +370,15 @@ async function loadFavorites() {
   if (!me) { favIds = new Set(); return; }
   try { favIds = new Set((await api('/api/favorites')).map(p => p.id)); } catch { favIds = new Set(); }
 }
-async function updateCartBadge(pop = false) {
+function updateCartBadge(pop = false) {
   const badge = document.getElementById('cartBadge');
-  if (!me) { badge.hidden = true; return; }
-  try {
-    const items = await api('/api/cart');
-    const count = items.reduce((s, i) => s + i.qty, 0);
-    badge.textContent = count;
-    badge.hidden = count === 0;
-    if (pop && count) { badge.classList.remove('pop'); void badge.offsetWidth; badge.classList.add('pop'); }
-  } catch { badge.hidden = true; }
+  if (!badge) return;
+  const count = getLocalCart().reduce((sum, item) => sum + item.qty, 0);
+  badge.textContent = count;
+  badge.hidden = count === 0;
+  const drawerCount = document.getElementById('drawerCartCount');
+  if (drawerCount) drawerCount.textContent = count ? ` (${count})` : '';
+  if (pop && count) { badge.classList.remove('pop'); void badge.offsetWidth; badge.classList.add('pop'); }
 }
 function requireLogin(message = 'Masuk dulu untuk melanjutkan.') {
   if (me) return true;
@@ -232,6 +393,7 @@ function priceHtml(p, space = false) {
   return `<span class="price">${main}${p.compare_price ? `<s>${rp(p.compare_price)}</s>` : ''}</span>`;
 }
 function productCard(p) {
+  cacheProduct(p);
   const fav = favIds.has(p.id);
   return `<article class="product-card reveal">
     <div class="card-media">
@@ -266,8 +428,12 @@ window.quickAdd = async (id, btn) => {
   if (!requireLogin('Masuk dulu untuk belanja.')) return;
   setLoading(btn, true);
   try {
-    await api('/api/cart', { method: 'POST', body: { product_id: id, size: 'L', qty: 1 } });
+    let product = cachedProduct(id);
+    if (!product) product = cacheProduct(await api('/api/products/' + id));
+    const color = String(product.colors || '').split(',')[0]?.trim() || '';
+    const item = addToLocalCart(product, { size: 'L', color, qty: 1 });
     updateCartBadge(true);
+    syncCartAddBestEffort(item, 1);
     toast('Ditambahkan ke keranjang (ukuran L).', { action: { href: '#/keranjang', label: 'Lihat Keranjang' } });
   } catch (e) { toast(e.message, { error: true }); }
   setLoading(btn, false);
@@ -730,8 +896,10 @@ async function viewProduct(id) {
     if (!requireLogin('Masuk dulu untuk belanja.')) return;
     setLoading(e.currentTarget, true, 'Menambahkan…');
     try {
-      await api('/api/cart', { method: 'POST', body: { product_id: p.id, size: selSize, color: selColor, qty } });
+      cacheProduct(p);
+      const item = addToLocalCart(p, { size: selSize, color: selColor, qty });
       updateCartBadge(true);
+      syncCartAddBestEffort(item, qty);
       toast(`${p.name} (${selSize} · ${selColor} × ${qty}) masuk keranjang.`, { action: { href: '#/keranjang', label: 'Lihat Keranjang' } });
     } catch (err) { toast(err.message, { error: true }); }
     setLoading(e.currentTarget, false);
@@ -933,12 +1101,8 @@ function summaryHtml({ subtotal, shipping, discount, total, qtyLabel, discountLa
 }
 async function viewCart() {
   setTitle('Keranjang belanja');
-  if (!me) {
-    app.innerHTML = pageHead({ crumb: 'Belanja aman', title: 'Keranjang belanja', lead: 'Masuk untuk melihat keranjangmu.' })
-      + `<div class="wrap section"><div class="empty"><h3>Kamu belum masuk</h3><p>Keranjang tersimpan di akunmu.</p><a class="btn" href="#/masuk">Masuk</a></div></div>`;
-    return;
-  }
-  const items = await api('/api/cart');
+  await hydrateCartFromServerIfNeeded();
+  const items = getLocalCart();
   const promo = sessionStorage.getItem('diariz_promo') || '';
   const subtotal = items.reduce((s, i) => s + i.price * i.qty, 0);
   const shipping = items.length ? Number(settings.shipping || 20000) : 0;
@@ -956,17 +1120,17 @@ async function viewCart() {
       ${items.length ? `
       <div class="cart-head"><span>Produk</span><span>Jumlah</span><span style="text-align:right">Harga</span></div>
       ${items.map(i => `
-      <div class="cart-row" data-row="${i.id}">
+      <div class="cart-row" data-row="${esc(i.key)}">
         <div class="cart-product">
-          <a href="#/produk/${i.product_id}"><img src="${esc(productColorImage({id:i.product_id,image:i.image}, i.color))}" alt="${esc(i.name)} warna ${esc(i.color)}"></a>
+          <a href="#/produk/${i.product_id}"><img src="${esc(i.image || productColorImage({id:i.product_id,image:i.image}, i.color))}" alt="${esc(i.name)} warna ${esc(i.color)}"></a>
           <div><b>${esc(i.name)}</b><span>Ukuran ${esc(i.size)} · ${esc(i.color)}</span>
             <div class="cart-row-actions">
               <a class="link-btn" href="#/produk/${i.product_id}">Ubah varian</a>
-              <button class="link-btn" data-remove="${i.id}" style="color:var(--red)">Hapus</button>
+              <button class="link-btn" data-remove="${esc(i.key)}" style="color:var(--red)">Hapus</button>
             </div>
           </div>
         </div>
-        <span class="qty"><button data-dec="${i.id}" aria-label="Kurangi jumlah">−</button><output>${i.qty}</output><button data-inc="${i.id}" aria-label="Tambah jumlah">+</button></span>
+        <span class="qty"><button data-dec="${esc(i.key)}" aria-label="Kurangi jumlah">−</button><output>${i.qty}</output><button data-inc="${esc(i.key)}" aria-label="Tambah jumlah">+</button></span>
         <span class="line-price">${rpSpace(i.price * i.qty)}</span>
       </div>`).join('')}
       <a class="btn btn-outline-navy" href="#/katalog" style="margin-top:26px">Lanjut Belanja</a>`
@@ -989,26 +1153,29 @@ async function viewCart() {
       <div class="pay-badges"><span>BCA</span><span>VISA</span><span>QRIS</span><span>GOPAY</span></div>
     </aside>
   </div></div>`;
-  const changeQty = async (id, qty) => {
-    await api('/api/cart/' + id, { method: 'PUT', body: { qty } });
-    updateCartBadge();
+  const changeQty = (key, qty) => {
+    const next = getLocalCart().map(item => item.key === key ? { ...item, qty: Math.max(1, qty) } : item);
+    saveLocalCart(next);
+    const changed = next.find(item => item.key === key);
+    if (changed) syncCartItemBestEffort(changed);
     viewCart();
   };
   document.querySelectorAll('[data-inc]').forEach(b => b.onclick = () => {
-    const item = items.find(i => i.id === Number(b.dataset.inc));
-    changeQty(item.id, item.qty + 1);
+    const item = items.find(i => i.key === b.dataset.inc);
+    if (item) changeQty(item.key, item.qty + 1);
   });
   document.querySelectorAll('[data-dec]').forEach(b => b.onclick = () => {
-    const item = items.find(i => i.id === Number(b.dataset.dec));
-    if (item.qty <= 1) return;
-    changeQty(item.id, item.qty - 1);
+    const item = items.find(i => i.key === b.dataset.dec);
+    if (!item || item.qty <= 1) return;
+    changeQty(item.key, item.qty - 1);
   });
   document.querySelectorAll('[data-remove]').forEach(b => b.onclick = async () => {
-    const item = items.find(i => i.id === Number(b.dataset.remove));
+    const item = items.find(i => i.key === b.dataset.remove);
+    if (!item) return;
     const ok = await confirmModal({ title: 'Hapus dari keranjang?', message: `${item.name} (ukuran ${item.size} · ${item.color}) akan dihapus dari keranjangmu.`, confirmLabel: 'Ya, hapus' });
     if (!ok) return;
-    await api('/api/cart/' + item.id, { method: 'DELETE' });
-    updateCartBadge();
+    saveLocalCart(getLocalCart().filter(i => i.key !== item.key));
+    syncCartRemoveBestEffort(item);
     toast('Produk dihapus dari keranjang.');
     viewCart();
   });
@@ -1025,14 +1192,15 @@ async function viewCart() {
     }
   };
   const checkoutBtn = document.getElementById('toCheckout');
-  if (checkoutBtn) checkoutBtn.onclick = () => { location.hash = '#/checkout'; };
+  if (checkoutBtn) checkoutBtn.onclick = () => { if (requireLogin('Masuk dulu untuk checkout. Keranjangmu tetap tersimpan di browser ini.')) location.hash = '#/checkout'; };
 }
 
 /* ---------- Checkout ---------- */
 async function viewCheckout() {
   setTitle('Checkout');
   if (!requireLogin('Masuk dulu untuk checkout.')) return;
-  const items = await api('/api/cart');
+  await hydrateCartFromServerIfNeeded();
+  const items = getLocalCart();
   if (!items.length) { toast('Keranjang kosong, pilih produk dulu ya.'); location.hash = '#/keranjang'; return; }
   const promo = sessionStorage.getItem('diariz_promo') || '';
   const subtotal = items.reduce((s, i) => s + i.price * i.qty, 0);
@@ -1082,7 +1250,7 @@ async function viewCheckout() {
         <section class="panel">
           <h3>Produk yang dipesan</h3>
           ${items.map(i => `<div class="order-item">
-            <img src="${esc(productColorImage({id:i.product_id,image:i.image}, i.color))}" alt="${esc(i.name)} warna ${esc(i.color)}">
+            <img src="${esc(i.image || productColorImage({id:i.product_id,image:i.image}, i.color))}" alt="${esc(i.name)} warna ${esc(i.color)}">
             <div><b>${esc(i.name)}</b><span>Ukuran ${esc(i.size)} · ${esc(i.color)} · ${i.qty} barang</span></div>
             <span class="price">${rp(i.price)}</span>
           </div>`).join('')}
@@ -1171,18 +1339,55 @@ async function viewCheckout() {
     if (!valid) { toast('Lengkapi dulu data pengiriman yang ditandai merah.', { error: true }); return; }
     const btn = document.getElementById('payBtn');
     setLoading(btn, true, 'Membuat pesanan…');
+    const checkoutData = {
+      name: name.value.trim(), phone: phone.value.trim(), email: email.value.trim(),
+      postal_code: postal.value.trim(), address: address.value.trim(),
+      note: document.getElementById('coNote').value.trim(),
+      courier: document.querySelector('input[name=courier]:checked')?.value || 'JNE REG',
+      payment_method: method, promo: sessionStorage.getItem('diariz_promo') || '',
+      items: items.map(i => ({ product_id: i.product_id, size: i.size, color: i.color, qty: i.qty })),
+    };
     try {
-      const order = await api('/api/orders', { method: 'POST', body: {
-        name: name.value.trim(), phone: phone.value.trim(), email: email.value.trim(),
-        postal_code: postal.value.trim(), address: address.value.trim(),
-        note: document.getElementById('coNote').value.trim(),
-        courier: document.querySelector('input[name=courier]:checked')?.value || 'JNE REG',
-        payment_method: method, promo: sessionStorage.getItem('diariz_promo') || '',
-      } });
+      // Sinkronkan keranjang lokal dulu; kegagalan sinkronisasi tidak boleh
+      // menggagalkan checkout karena item juga dikirim ke endpoint pesanan.
+      await Promise.allSettled(items.map(item => syncCartItemBestEffort(item)));
+      const order = await api('/api/orders', { method: 'POST', body: checkoutData });
+      const saved = saveLocalOrder({
+        ...order,
+        items: (order.items || []).map((item, index) => ({
+          ...item,
+          image: items.find(i => i.product_id === item.product_id && i.size === item.size && i.color === item.color)?.image || items[index]?.image || '',
+        })),
+      });
       sessionStorage.removeItem('diariz_promo');
-      updateCartBadge();
-      location.hash = '#/pembayaran/' + order.id;
-    } catch (err) { toast(err.message, { error: true }); setLoading(btn, false); }
+      saveLocalCart([]);
+      location.hash = '#/pembayaran/' + saved.id;
+    } catch (err) {
+      // Fallback demo: instance serverless lain mungkin belum mengenal akun
+      // atau keranjang. Pesanan disimpan lokal agar pembayaran, halaman
+      // berhasil, riwayat, dan progres tetap konsisten di browser ini.
+      // Ini tidak berarti pesanan sudah masuk database admin.
+      const now = new Date();
+      const localOrder = saveLocalOrder({
+        id: 'local-' + now.getTime(),
+        code: `DRZ-${String(now.getFullYear()).slice(2)}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}-${String(now.getTime()).slice(-4)}`,
+        user_id: me.id, customer_name: checkoutData.name, phone: checkoutData.phone,
+        email: checkoutData.email, address: checkoutData.address,
+        postal_code: checkoutData.postal_code, note: checkoutData.note,
+        courier: checkoutData.courier, subtotal, shipping, discount,
+        total: subtotal + shipping - discount, status: 'menunggu_bayar',
+        payment_method: method, payment: null, local_only: true,
+        created_at: now.toISOString(),
+        items: items.map(i => ({
+          product_id: i.product_id, product_name: i.name, name: i.name, image: i.image,
+          size: i.size, color: i.color, price: i.price, qty: i.qty,
+        })),
+      });
+      sessionStorage.removeItem('diariz_promo');
+      saveLocalCart([]);
+      toast('Pesanan demo tersimpan di browser ini. Server belum mengonfirmasi pesanan ke admin.');
+      location.hash = '#/pembayaran/' + localOrder.id;
+    }
   };
 }
 
@@ -1270,10 +1475,31 @@ function paymentPage({ crumbTitle, codeLabel, total, summaryRows, productHtml, m
     catch (err) { toast(err.message, { error: true }); setLoading(e.currentTarget, false); }
   };
 }
+async function loadOrderWithLocalFallback(orderId) {
+  const local = findLocalOrder(orderId);
+  if (String(orderId).startsWith('local-')) {
+    if (local) return local;
+    throw new Error('Pesanan lokal tidak ditemukan di browser ini.');
+  }
+  try {
+    const order = await api('/api/orders/' + orderId);
+    return saveLocalOrder({
+      ...order,
+      items: (order.items || []).map((item, index) => ({
+        ...item,
+        image: local?.items?.find(i => i.product_id === item.product_id && i.size === item.size && i.color === item.color)?.image
+          || local?.items?.[index]?.image || item.image || '',
+      })),
+    });
+  } catch (err) {
+    if (local) return local;
+    throw err;
+  }
+}
 async function viewPayment(orderId) {
   setTitle('Pembayaran');
   if (!requireLogin('Masuk dulu untuk membayar.')) return;
-  const o = await api('/api/orders/' + orderId);
+  const o = await loadOrderWithLocalFallback(orderId);
   if (o.status !== 'menunggu_bayar') { location.hash = '#/pesanan/' + o.id; return; }
   const totalQty = o.items.reduce((s, i) => s + i.qty, 0);
   paymentPage({
@@ -1285,7 +1511,25 @@ async function viewPayment(orderId) {
       <span class="price">${rp(i.price)}</span></div>
       <p class="small muted">${esc(i.product_name)} · ${esc(i.size)} · ${i.qty} pcs</p>`).join(''),
     onPay: async (method) => {
-      await api(`/api/orders/${o.id}/pay`, { method: 'POST', body: { method } });
+      let paidOrder = null;
+      if (!String(o.id).startsWith('local-')) {
+        try {
+          const result = await api(`/api/orders/${o.id}/pay`, { method: 'POST', body: { method } });
+          paidOrder = result.order || null;
+        } catch { /* lanjutkan sebagai pembayaran demo lokal */ }
+      }
+      saveLocalOrder({
+        ...(paidOrder || o),
+        id: o.id, code: o.code, items: o.items,
+        status: 'diproses', payment_method: method,
+        payment: {
+          method, amount: o.total, status: 'berhasil',
+          reference: 'PAY-' + String(o.code).replace('DRZ-', ''),
+          created_at: new Date().toISOString(),
+        },
+        local_only: Boolean(o.local_only || !paidOrder),
+      });
+      if (o.local_only || !paidOrder) toast('Pembayaran demo tersimpan di browser ini; admin belum tentu melihatnya.');
       location.hash = '#/pesanan-berhasil/' + o.id;
     },
   });
@@ -1308,7 +1552,7 @@ async function viewOrderSuccess(orderId, isCustom = false) {
       <div><b>DIARIZ Sablon Kustom — ${esc(c.color.toLowerCase())}</b><span>Ukuran ${esc(c.size)} · ${esc(c.color.toLowerCase())} · ${c.qty} barang</span></div>
       <span class="price">${rp(c.unit_price)}</span></div>`;
   } else {
-    const o = await api('/api/orders/' + orderId);
+    const o = await loadOrderWithLocalFallback(orderId);
     codeLabel = '#' + o.code; total = o.total; customerName = o.customer_name; address = o.address; phone = o.phone;
     method = o.payment?.method || o.payment_method; reference = o.payment?.reference || ('PAY-' + o.code.replace('DRZ-', ''));
     createdAt = o.created_at; detailHref = '#/pesanan/' + o.id;
@@ -1383,7 +1627,22 @@ async function viewOrders() {
       + `<div class="wrap section"><div class="empty"><h3>Kamu belum masuk</h3><p>Riwayat pesanan tersimpan di akunmu.</p><a class="btn" href="#/masuk">Masuk</a></div></div>`;
     return;
   }
-  const [orders, customs] = await Promise.all([api('/api/orders'), api('/api/custom')]);
+  const [ordersResult, customsResult] = await Promise.allSettled([api('/api/orders'), api('/api/custom')]);
+  const serverOrders = ordersResult.status === 'fulfilled' ? ordersResult.value : [];
+  const customs = customsResult.status === 'fulfilled' ? customsResult.value : [];
+  const mergedByCode = new Map();
+  [...getLocalOrders(), ...serverOrders].forEach(order => {
+    const key = order.code || String(order.id);
+    const previous = mergedByCode.get(key);
+    // Data server lebih otoritatif untuk status; gambar lokal dipertahankan.
+    mergedByCode.set(key, previous ? {
+      ...previous, ...order,
+      items: (order.items || previous.items || []).map((item, index) => ({
+        ...item, image: item.image || previous.items?.[index]?.image || '',
+      })),
+    } : order);
+  });
+  const orders = [...mergedByCode.values()].sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
   const counts = {
     menunggu_bayar: orders.filter(o => o.status === 'menunggu_bayar').length,
     diproses: orders.filter(o => o.status === 'diproses').length + customs.filter(c => ['produksi', 'kontrol_kualitas', 'menunggu_tinjauan', 'persetujuan', 'menunggu_pembayaran'].includes(c.status)).length,
@@ -1489,7 +1748,7 @@ function orderTimeline(o) {
 async function viewOrderDetail(id) {
   setTitle('Detail Pesanan');
   if (!requireLogin()) return;
-  const o = await api('/api/orders/' + id);
+  const o = await loadOrderWithLocalFallback(id);
   const [label, cls] = ORDER_STATUS[o.status] || [o.status, ''];
   const paid = o.payment && o.payment.status === 'berhasil';
   const totalQty = o.items.reduce((s, i) => s + i.qty, 0);
@@ -2833,6 +3092,16 @@ async function viewLogin() {
       toast(`Selamat datang, ${data.user.name.split(' ')[0]}!`);
       afterAuth(data.user);
     } catch (err) {
+      // Akun yang baru daftar bisa berada di instance serverless lain.
+      // Fallback hanya memakai token register/login sebelumnya yang masih
+      // berlaku di browser yang sama; password tidak disimpan di browser.
+      const restored = restoreLocalAccount(email.value.trim());
+      if (restored) {
+        saveSession(restored);
+        toast('Sesi akun lokal dipulihkan untuk demo di browser ini.');
+        afterAuth(restored.user);
+        return;
+      }
       toast(err.message, { error: true });
       setLoading(btn, false);
     }
@@ -4342,13 +4611,18 @@ async function init() {
       localStorage.setItem('diariz_user', JSON.stringify(me));
       renderAuth();
     } catch {
-      me = null; token = '';
-      localStorage.removeItem('diariz_user');
-      localStorage.removeItem('diariz_token');
+      // Jangan lempar sesi yang tokennya masih berlaku hanya karena request
+      // awal mengenai instance lain / koneksi sesaat gagal.
+      if (!(me && tokenExpiry(token) > Date.now())) {
+        me = null; token = '';
+        localStorage.removeItem('diariz_user');
+        localStorage.removeItem('diariz_token');
+      }
       renderAuth();
     }
   }
-  await Promise.allSettled([loadFavorites(), updateCartBadge()]);
+  await Promise.allSettled([loadFavorites(), hydrateCartFromServerIfNeeded()]);
+  updateCartBadge();
   window.addEventListener('hashchange', router);
   await router();
 }

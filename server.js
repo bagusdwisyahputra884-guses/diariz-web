@@ -42,7 +42,7 @@ const body = (req) => new Promise((resolve) => { let d = ''; req.on('data', c =>
 // serverless lain yang databasenya baru, misalnya di Vercel.
 const SESSION_SECRET = process.env.SESSION_SECRET || 'diariz-clothing-demo-secret';
 function makeToken(user) {
-  const payload = Buffer.from(JSON.stringify({ id: user.id, email: user.email, role: user.role, exp: Date.now() + 7 * 24 * 3600 * 1000 })).toString('base64url');
+  const payload = Buffer.from(JSON.stringify({ id: user.id, email: user.email, name: user.name || '', phone: user.phone || '', address: user.address || '', role: user.role || 'pelanggan', exp: Date.now() + 7 * 24 * 3600 * 1000 })).toString('base64url');
   const sig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
   return payload + '.' + sig;
 }
@@ -56,9 +56,36 @@ function authUser(req) {
       if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
       const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
       if (!data.exp || data.exp < Date.now()) return null;
-      return db.prepare('SELECT * FROM users WHERE id=?').get(data.id)
-        || db.prepare('SELECT * FROM users WHERE email=?').get(data.email || '')
-        || null;
+      const byEmail = data.email ? db.prepare('SELECT * FROM users WHERE email=?').get(data.email) : null;
+      if (byEmail) return byEmail;
+      const byId = data.id ? db.prepare('SELECT * FROM users WHERE id=?').get(data.id) : null;
+      if (byId && (!data.email || byId.email === data.email)) return byId;
+      // Akun hasil daftar dapat berada di instance serverless lain. Payload
+      // sudah terverifikasi tanda tangannya, jadi sesi demo tetap dikenali
+      // walaupun baris user belum/tidak ada di database instance ini.
+      if (data.id && data.email) {
+        const payloadUser = {
+          id: data.id, email: data.email, name: data.name || data.email,
+          phone: data.phone || '', address: data.address || '',
+          role: data.role || 'pelanggan', password_hash: '!stateless-token',
+        };
+        try {
+          // Materialisasikan akun terverifikasi ke instance ini agar FK
+          // keranjang/pesanan tidak gagal dan admin instance ini dapat
+          // melihatnya. Ini tetap bukan sinkronisasi antar-instance.
+          const idTaken = db.prepare('SELECT email FROM users WHERE id=?').get(data.id);
+          if (!idTaken) {
+            db.prepare('INSERT INTO users(id,name,email,phone,address,password_hash,role) VALUES(?,?,?,?,?,?,?)')
+              .run(payloadUser.id, payloadUser.name, payloadUser.email, payloadUser.phone, payloadUser.address, payloadUser.password_hash, payloadUser.role);
+          } else if (idTaken.email !== data.email) {
+            const inserted = db.prepare('INSERT INTO users(name,email,phone,address,password_hash,role) VALUES(?,?,?,?,?,?)')
+              .run(payloadUser.name, payloadUser.email, payloadUser.phone, payloadUser.address, payloadUser.password_hash, payloadUser.role);
+            payloadUser.id = Number(inserted.lastInsertRowid);
+          }
+          return db.prepare('SELECT * FROM users WHERE email=?').get(data.email) || payloadUser;
+        } catch { return payloadUser; }
+      }
+      return null;
     } catch { return null; }
   }
   return db.prepare('SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=?').get(t) || null;
@@ -271,8 +298,10 @@ async function api(req, res, url) {
   if (p === '/api/auth/me') { if (needLogin()) return; return json(res, 200, pubUser(user)); }
   if (p === '/api/profile' && m === 'PUT') {
     if (needLogin()) return; const b = await body(req);
-    db.prepare('UPDATE users SET name=?,phone=?,address=? WHERE id=?').run(b.name || user.name, b.phone ?? user.phone, b.address ?? user.address, user.id);
-    return json(res, 200, pubUser(db.prepare('SELECT * FROM users WHERE id=?').get(user.id)));
+    const updated = { ...user, name: b.name || user.name, phone: b.phone ?? user.phone, address: b.address ?? user.address };
+    const exists = db.prepare('SELECT id FROM users WHERE id=? AND email=?').get(user.id, user.email);
+    if (exists) db.prepare('UPDATE users SET name=?,phone=?,address=? WHERE id=?').run(updated.name, updated.phone, updated.address, user.id);
+    return json(res, 200, pubUser(exists ? db.prepare('SELECT * FROM users WHERE id=?').get(user.id) : updated));
   }
 
   if (p === '/api/profile/password' && m === 'PUT') {
@@ -363,7 +392,20 @@ async function api(req, res, url) {
 
   if (p === '/api/orders' && m === 'POST') {
     if (needLogin()) return; const b = await body(req);
-    const items = db.prepare('SELECT c.*,p.name,p.price FROM cart_items c JOIN products p ON p.id=c.product_id WHERE c.user_id=?').all(user.id);
+    let items = db.prepare('SELECT c.*,p.name,p.price FROM cart_items c JOIN products p ON p.id=c.product_id WHERE c.user_id=?').all(user.id);
+    if (!items.length && Array.isArray(b.items)) {
+      // Keranjang utama disimpan browser agar stabil di serverless. Harga dan
+      // nama tetap diambil dari katalog server, bukan dipercaya dari client.
+      items = b.items.map(raw => {
+        const prod = db.prepare('SELECT * FROM products WHERE id=?').get(Number(raw.product_id));
+        if (!prod) return null;
+        const size = String(raw.size || 'L');
+        const color = String(raw.color || (prod.colors.split(',')[0] || 'Navy').trim());
+        if (!prod.sizes.split(',').map(x => x.trim()).includes(size)) return null;
+        if (!prod.colors.split(',').map(x => x.trim()).includes(color)) return null;
+        return { product_id: prod.id, name: prod.name, price: prod.price, size, color, qty: Math.max(1, Math.min(999, Number(raw.qty) || 1)) };
+      }).filter(Boolean);
+    }
     if (!items.length) return json(res, 400, { error: 'Keranjang kosong.' });
     const subtotal = items.reduce((s, i) => s + i.price * i.qty, 0);
     const shipping = Number(db.prepare("SELECT value FROM store_settings WHERE key='shipping'").get()?.value || 20000);
