@@ -30,6 +30,36 @@ modul bawaan `node:sqlite`. Database `diariz.db` dibuat dan diisi data
 contoh otomatis saat server pertama kali jalan. Struktur databasenya ada
 di `database/schema.sql`.
 
+## Database permanen dengan Turso Cloud (untuk Vercel)
+
+Di Vercel, file SQLite lokal bersifat sementara, jadi akun/keranjang/
+pesanan bisa hilang atau tidak terlihat admin. Agar data permanen dan
+konsisten, website ini mendukung **Turso Cloud** (database libSQL/SQLite
+online, ada paket gratis) lewat HTTP API — tetap tanpa dependency npm.
+
+1. Buat akun di <https://turso.tech>, lalu buat database baru
+   (mis. nama `diariz`).
+2. Di halaman database itu, salin **Database URL**
+   (bentuknya `libsql://...turso.io`) dan buat/salin **Auth Token**.
+   Token ini rahasia: jangan ditulis di kode, GitHub, atau chat.
+3. Di Vercel, buka proyek website → **Settings → Environment Variables**,
+   tambahkan dua variabel untuk Production (dan Preview bila perlu):
+   - `TURSO_DATABASE_URL` = Database URL dari Turso
+   - `TURSO_AUTH_TOKEN` = Auth Token dari Turso
+4. **Redeploy** proyek di Vercel (Deployments → ⋯ → Redeploy), karena
+   environment variable baru hanya terbaca deployment berikutnya.
+
+Saat pertama jalan dengan Turso, tabel dibuat otomatis dari
+`database/schema.sql` dan data contoh (produk, akun demo, pesanan contoh)
+diisi otomatis bila database masih kosong. Setelah itu akun baru,
+keranjang, pesanan, dan perubahan admin tersimpan permanen di Turso dan
+terlihat sama dari semua perangkat.
+
+Tanpa kedua environment variable itu, website tetap jalan memakai
+SQLite lokal seperti biasa (`diariz.db` di laptop; sementara di Vercel).
+Untuk menjalankan mode Turso di laptop, isi kedua variabel yang sama di
+terminal sebelum `node server.js`.
+
 ## Akun demo
 
 | Peran | Email | Password |
