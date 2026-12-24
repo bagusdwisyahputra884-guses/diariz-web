@@ -1,0 +1,10 @@
+{
+  "name": "diariz-clothing",
+  "version": "1.0.0",
+  "description": "Website DIARIZ CLOTHING - implementasi desain Figma dengan database SQLite",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  }
+}

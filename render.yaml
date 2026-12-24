@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: diariz-clothing
+    runtime: node
+    plan: free
+    buildCommand: echo "Tidak ada build step"
+    startCommand: node server.js
+    envVars:
+      - key: NODE_VERSION
+        value: "24"

@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DIARIZ CLOTHING — Baju &amp; Sablon Kustom Berkualitas</title>
+<meta name="description" content="Kaos, hoodie, dan sablon satuan hingga grosir dengan kualitas premium, pengerjaan cepat, dan harga bersahabat.">
+<meta name="theme-color" content="#17253d">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="skip-link" href="#app">Lewati ke konten utama</a>
+<div class="topbar" id="topbar">
+  <div class="wrap topbar-inner">
+    <p id="promo">PROMO AKHIR TAHUN: DISKON HINGGA 40% UNTUK SABLON KUSTOM GROSIR</p>
+    <p class="topbar-ig">IKUTI KAMI DI INSTAGRAM <span id="topIg">@DIARIZ_CLOTHING</span></p>
+  </div>
+</div>
+<header class="header" id="siteHeader">
+  <div class="wrap header-inner">
+    <button class="icon-btn burger" id="burger" aria-label="Buka menu" aria-expanded="false" aria-controls="mobileDrawer">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+    </button>
+    <a class="logo" href="#/" aria-label="DIARIZ CLOTHING — beranda">DIARIZ<span class="dot">.</span><small>CLOTHING</small></a>
+    <nav class="nav" id="mainNav" aria-label="Navigasi utama">
+      <a href="#/" data-nav="beranda">Beranda</a>
+      <a href="#/katalog" data-nav="katalog">Katalog</a>
+      <a href="#/sablon" data-nav="sablon">Sablon Kustom</a>
+      <a href="#/pesanan" data-nav="pesanan">Pesanan</a>
+      <a href="#/kontak" data-nav="kontak">Kontak</a>
+    </nav>
+    <div class="header-actions">
+      <button class="icon-btn" id="searchBtn" aria-label="Cari produk" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/></svg>
+      </button>
+      <a class="icon-btn hide-sm" href="#/favorit" aria-label="Produk favorit">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5S4 15.6 4 9.9A4.4 4.4 0 0 1 12 7a4.4 4.4 0 0 1 8 2.9c0 5.7-8 10.6-8 10.6Z"/></svg>
+      </a>
+      <a class="icon-btn" href="#/keranjang" aria-label="Keranjang belanja">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="20" r="1.6"/><circle cx="17" cy="20" r="1.6"/><path d="M3 3h2l2.4 12.2a1.8 1.8 0 0 0 1.8 1.4h7.9a1.8 1.8 0 0 0 1.8-1.4L20.5 7H6"/></svg>
+        <span class="cart-badge" id="cartBadge" hidden>0</span>
+      </a>
+      <span id="authArea"></span>
+    </div>
+  </div>
+  <div class="search-bar" id="searchBar" hidden>
+    <form class="wrap search-bar-inner" id="headerSearchForm" role="search">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/></svg>
+      <input id="headerSearchInput" type="search" placeholder="Cari kaos, hoodie, atau layanan sablon..." aria-label="Cari produk" autocomplete="off">
+      <button type="submit" class="btn btn-sm">Cari</button>
+      <button type="button" class="icon-btn" id="searchClose" aria-label="Tutup pencarian">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
+    </form>
+  </div>
+</header>
+
+<div class="drawer-scrim" id="drawerScrim" hidden></div>
+<aside class="drawer drawer-left" id="mobileDrawer" aria-label="Menu" aria-hidden="true">
+  <div class="drawer-head">
+    <span class="logo logo-sm">DIARIZ<span class="dot">.</span><small>CLOTHING</small></span>
+    <button class="icon-btn" data-close-drawer aria-label="Tutup menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+  </div>
+  <nav class="drawer-nav" aria-label="Menu seluler">
+    <a href="#/">Beranda</a>
+    <a href="#/katalog">Katalog</a>
+    <a href="#/sablon">Sablon Kustom</a>
+    <a href="#/pesanan">Pesanan</a>
+    <a href="#/kontak">Kontak</a>
+    <a href="#/favorit">Favorit</a>
+    <a href="#/keranjang">Keranjang</a>
+    <span id="drawerAuth"></span>
+  </nav>
+</aside>
+
+<main id="app" tabindex="-1"></main>
+
+<footer class="footer" id="mainFooter">
+  <div class="wrap footer-grid">
+    <div class="footer-brand">
+      <div class="footer-logo">DIARIZ CLOTHING</div>
+      <p>Kami memproduksi kaos, hoodie, dan sablon kustom berkualitas tinggi dengan teknologi modern untuk memenuhi segala kebutuhan pakaian kasual Anda.</p>
+      <div class="footer-social">
+        <a href="https://www.instagram.com/diariz_clothing" target="_blank" rel="noopener">Instagram</a>
+        <a href="https://wa.me/6281234567890" target="_blank" rel="noopener">WhatsApp</a>
+      </div>
+    </div>
+    <nav aria-label="Belanja">
+      <h3>Belanja</h3>
+      <a href="#/katalog?kategori=Kaos%20pria">Kaos Polos</a>
+      <a href="#/sablon">Kaos Kustom</a>
+      <a href="#/katalog?kategori=Hoodie">Hoodie Premium</a>
+      <a href="#/katalog?kategori=Sablon%20kustom">Grosir Pakaian</a>
+    </nav>
+    <nav aria-label="Layanan">
+      <h3>Layanan</h3>
+      <a href="#/sablon">Sablon Satuan</a>
+      <a href="#/sablon">Sablon Kustom Grosir</a>
+      <a href="#/sablon">Desain Gratis</a>
+      <a href="#/faq">Pengiriman Cepat</a>
+    </nav>
+    <div>
+      <h3>Hubungi Kami</h3>
+      <address id="footContact">
+        <a href="mailto:info@diarizclothing.com">info@diarizclothing.com</a><br>
+        <a href="tel:+6281234567890">+62 812-3456-7890</a><br>
+        Tangerang, Banten
+      </address>
+    </div>
+  </div>
+  <div class="footer-bottom">
+    <div class="wrap footer-bottom-inner">
+      <span>© 2026 DIARIZ CLOTHING. Hak Cipta Dilindungi.</span>
+      <span class="footer-legal"><a href="#/kebijakan">Kebijakan Privasi</a><a href="#/kebijakan">Syarat &amp; Ketentuan</a></span>
+    </div>
+  </div>
+</footer>
+
+<div class="toast-stack" id="toastStack" aria-live="polite"></div>
+<div id="modalRoot"></div>
+<script src="app.js"></script>
+</body>
+</html>
