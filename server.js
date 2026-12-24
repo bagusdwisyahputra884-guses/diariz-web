@@ -9,7 +9,8 @@ const { DatabaseSync } = require('node:sqlite');
 const PORT = process.env.PORT || 3000;
 const ROOT = __dirname;
 const PUBLIC = path.join(ROOT, 'public');
-const db = new DatabaseSync(path.join(ROOT, 'diariz.db'));
+const DB_PATH = process.env.DB_PATH || (process.env.VERCEL ? '/tmp/diariz.db' : path.join(ROOT, 'diariz.db'));
+const db = new DatabaseSync(DB_PATH);
 db.exec(fs.readFileSync(path.join(ROOT, 'database', 'schema.sql'), 'utf8'));
 function ensureColumn(table, column, definition) {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name);
@@ -556,4 +557,5 @@ const server = http.createServer(async (req, res) => {
     fs.createReadStream(file).pipe(res);
   } catch (e) { console.error(e); json(res, 500, { error: 'Terjadi kesalahan server.' }); }
 });
-server.listen(PORT, () => console.log('DIARIZ CLOTHING berjalan di http://localhost:' + PORT));
+if (require.main === module) server.listen(PORT, () => console.log('DIARIZ CLOTHING berjalan di http://localhost:' + PORT));
+module.exports = server;
