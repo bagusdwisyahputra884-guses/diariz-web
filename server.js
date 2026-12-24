@@ -10,6 +10,7 @@ const PORT = process.env.PORT || 3000;
 const ROOT = __dirname;
 const PUBLIC = path.join(ROOT, 'public');
 const DB_PATH = process.env.DB_PATH || (process.env.VERCEL ? '/tmp/diariz.db' : path.join(ROOT, 'diariz.db'));
+try { fs.mkdirSync(path.dirname(DB_PATH), { recursive: true }); } catch {}
 const db = new DatabaseSync(DB_PATH);
 db.exec(fs.readFileSync(path.join(ROOT, 'database', 'schema.sql'), 'utf8'));
 function ensureColumn(table, column, definition) {
