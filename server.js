@@ -15,8 +15,8 @@ const PUBLIC = path.join(ROOT, 'public');
 // libSQL (/v2/pipeline) memakai fetch bawaan Node — tanpa dependency npm.
 // Tanpa env itu, website memakai SQLite lokal seperti sebelumnya
 // (file diariz.db, atau /tmp/diariz.db yang sementara di Vercel).
-const TURSO_URL = (process.env.TURSO_DATABASE_URL || '').trim();
-const TURSO_TOKEN = (process.env.TURSO_AUTH_TOKEN || '').trim();
+const TURSO_URL = (process.env.TURSO_DATABASE_URL || '').trim().replace(/^["']|["']$/g, '').replace(/\s+/g, '');
+const TURSO_TOKEN = (process.env.TURSO_AUTH_TOKEN || '').trim().replace(/^["']|["']$/g, '').replace(/\s+/g, '');
 const USE_TURSO = Boolean(TURSO_URL && TURSO_TOKEN);
 
 function tursoArg(v) {
@@ -306,7 +306,8 @@ const initPromise = (async () => {
   await seed();
   await migratePhotosAndVariants();
 })();
-initPromise.catch(e => console.error('Inisialisasi database gagal:', e));
+let initError = null;
+initPromise.catch(e => { initError = e; console.error('Inisialisasi database gagal:', e); });
 
 // Estimasi sablon persis desain: pakaian + sablon per pcs, tanpa diskon grosir
 // (12 pcs Cotton 30s + DTF sedang = 12 x (58.000 + 25.000) = Rp996.000)
@@ -678,6 +679,11 @@ const server = http.createServer(async (req, res) => {
   const rewritten = url.searchParams.get('__path');
   if (rewritten) { url.searchParams.delete('__path'); const qs = url.searchParams.toString(); url = new URL(rewritten + (qs ? '?' + qs : ''), 'http://localhost'); req.url = url.pathname + url.search; }
   try {
+    if (url.pathname === '/api/health-db') {
+      let ok = true, error = null;
+      try { await initPromise; } catch (e) { ok = false; error = String((e && e.message) || e).slice(0, 300); }
+      return json(res, ok ? 200 : 500, { ok, mode: USE_TURSO ? 'turso' : 'sqlite-lokal', urlHost: USE_TURSO ? TURSO_URL.replace(/^libsql:\/\//, '').split('/')[0] : null, tokenLength: TURSO_TOKEN.length, error });
+    }
     await initPromise;
     if (url.pathname.startsWith('/api/')) return await api(req, res, url);
     let file = url.pathname.startsWith('/foto/')
