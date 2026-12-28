@@ -32,18 +32,42 @@ function tursoCell(cell) {
   if (cell.type === 'blob') return Buffer.from(cell.base64 || '', 'base64');
   return cell.value;
 }
+// Ringkas penyebab error jaringan fetch (DNS/TLS/koneksi/timeout) tanpa
+// membocorkan token atau URL penuh, untuk ditampilkan di /api/health-db.
+function fetchCause(e) {
+  const c = (e && e.cause) || {};
+  const code = c.code || (e && e.name === 'TimeoutError' ? 'TIMEOUT' : '');
+  let msg = String(c.message || (e && e.message) || e || '');
+  msg = msg.replace(/libsql:\/\/\S+/g, '[url]').replace(/https?:\/\/\S+/g, '[url]').slice(0, 160);
+  return (code ? code + ': ' : '') + msg;
+}
 async function tursoPipeline(statements) {
   const base = TURSO_URL.replace(/^libsql:\/\//, 'https://').replace(/\/$/, '');
-  const res = await fetch(base + '/v2/pipeline', {
-    method: 'POST',
-    headers: { 'Authorization': 'Bearer ' + TURSO_TOKEN, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      requests: [
-        ...statements.map(st => ({ type: 'execute', stmt: { sql: st.sql, args: (st.args || []).map(tursoArg) } })),
-        { type: 'close' },
-      ],
-    }),
+  const body = JSON.stringify({
+    requests: [
+      ...statements.map(st => ({ type: 'execute', stmt: { sql: st.sql, args: (st.args || []).map(tursoArg) } })),
+      { type: 'close' },
+    ],
   });
+  // Retry terbatas khusus kegagalan jaringan fetch (bukan error HTTP/SQL
+  // dari Turso), supaya gangguan sesaat Vercel<->Turso tidak langsung 500.
+  let res, lastErr;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      res = await fetch(base + '/v2/pipeline', {
+        method: 'POST',
+        headers: { 'Authorization': 'Bearer ' + TURSO_TOKEN, 'Content-Type': 'application/json' },
+        body,
+        signal: AbortSignal.timeout(10000),
+      });
+      lastErr = null;
+      break;
+    } catch (e) {
+      lastErr = e;
+      if (attempt < 2) await new Promise(r => setTimeout(r, attempt === 0 ? 300 : 900));
+    }
+  }
+  if (lastErr) throw new Error('fetch failed (' + fetchCause(lastErr) + ')');
   if (!res.ok) throw new Error('Turso HTTP ' + res.status + ': ' + (await res.text()).slice(0, 300));
   const data = await res.json();
   return statements.map((_, i) => {
@@ -70,6 +94,12 @@ const db = USE_TURSO ? {
     const statements = sql.split(/;\s*(?:\r?\n|$)/).map(x => x.trim()).filter(Boolean);
     if (statements.length) await tursoPipeline(statements.map(x => ({ sql: x })));
   },
+  // Banyak statement dalam satu request pipeline. Penting untuk cold start
+  // Vercel: inisialisasi tidak lagi mengirim ratusan request Turso satu-satu.
+  async batch(statements) {
+    for (let i = 0; i < statements.length; i += 100)
+      await tursoPipeline(statements.slice(i, i + 100));
+  },
 } : (() => {
   const DB_PATH = process.env.DB_PATH || (process.env.VERCEL ? '/tmp/diariz.db' : path.join(ROOT, 'diariz.db'));
   try { fs.mkdirSync(path.dirname(DB_PATH), { recursive: true }); } catch {}
@@ -82,18 +112,32 @@ const db = USE_TURSO ? {
       return { changes: Number(r.changes), lastInsertRowid: r.lastInsertRowid == null ? null : Number(r.lastInsertRowid) };
     },
     async exec(sql) { local.exec(sql); },
+    async batch(statements) {
+      local.exec('BEGIN');
+      try {
+        for (const st of statements) local.prepare(st.sql).run(...(st.args || []));
+        local.exec('COMMIT');
+      } catch (e) { try { local.exec('ROLLBACK'); } catch {} throw e; }
+    },
   };
 })();
 
-async function ensureColumn(table, column, definition) {
-  const cols = (await db.all(`PRAGMA table_info(${table})`)).map(c => c.name);
-  if (cols.includes(column)) return;
-  try {
-    await db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
-  } catch (e) {
-    // Instance lain bisa menambahkan kolom yang sama di saat bersamaan
-    // (mis. beberapa fungsi Vercel inisialisasi ke Turso yang sama).
-    if (!/duplicate column|already exists/i.test(String((e && e.message) || e))) throw e;
+// Cek semua kolom migrasi dalam SATU query (dulu satu PRAGMA per kolom,
+// masing-masing satu request HTTP ke Turso). ALTER hanya untuk yang kurang.
+async function ensureColumns(columns) {
+  const tables = [...new Set(columns.map(c => c[0]))];
+  const rows = await db.all(tables.map(t =>
+    `SELECT '${t}' AS tbl, name FROM pragma_table_info('${t}')`).join(' UNION ALL '));
+  const existing = new Set(rows.map(r => `${r.tbl}.${r.name}`));
+  for (const [table, column, definition] of columns) {
+    if (existing.has(`${table}.${column}`)) continue;
+    try {
+      await db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    } catch (e) {
+      // Instance lain bisa menambahkan kolom yang sama di saat bersamaan
+      // (mis. beberapa fungsi Vercel inisialisasi ke Turso yang sama).
+      if (!/duplicate column|already exists/i.test(String((e && e.message) || e))) throw e;
+    }
   }
 }
 
@@ -263,14 +307,26 @@ async function migratePhotosAndVariants() {
   ];
   const COLOR_CODE = {Navy:'NV',Putih:'WH',Hitam:'BK',Maroon:'MR',Olive:'OL',Krem:'CR',Abu:'GY'};
   const SIZE_LIST = ['S','M','L','XL','XXL'];
-  const ins = ((...args) => db.run('INSERT OR IGNORE INTO product_variants(product_id,sku,color,size,stock) VALUES(?,?,?,?,?)', ...args));
+  // Semua perubahan migrasi dikumpulkan lalu dikirim SEKALI lewat db.batch.
+  // Dulu tiap varian/FAQ adalah request HTTP Turso tersendiri (~120 request
+  // per cold start Vercel, terukur 19-31 detik); sekarang tinggal beberapa.
+  const statements = [];
+  const products = await db.all(
+    `SELECT id,sku,image,colors FROM products WHERE sku IN (${catalog.map(() => '?').join(',')})`,
+    ...catalog.map(c => c[0]));
+  const bySku = Object.fromEntries(products.map(prod => [prod.sku, prod]));
   for (const [sku,oldImage,newImage,oldColors,newColors,prefix,byColor] of catalog) {
-    const prod = await db.get('SELECT * FROM products WHERE sku=?', sku);
+    const prod = bySku[sku];
     if (!prod) continue;
-    if (prod.image === oldImage) await db.run('UPDATE products SET image=? WHERE id=?', newImage, prod.id);
-    if (prod.colors === oldColors) await db.run('UPDATE products SET colors=? WHERE id=?', newColors, prod.id);
+    if (prod.image === oldImage)
+      statements.push({ sql: 'UPDATE products SET image=? WHERE id=?', args: [newImage, prod.id] });
+    if (prod.colors === oldColors)
+      statements.push({ sql: 'UPDATE products SET colors=? WHERE id=?', args: [newColors, prod.id] });
     for (const [color,stocks] of Object.entries(byColor)) for (let i = 0; i < stocks.length; i++)
-      await ins(prod.id,`${prefix}-${COLOR_CODE[color]}-${SIZE_LIST[i]}`,color,SIZE_LIST[i],stocks[i]);
+      statements.push({
+        sql: 'INSERT OR IGNORE INTO product_variants(product_id,sku,color,size,stock) VALUES(?,?,?,?,?)',
+        args: [prod.id, `${prefix}-${COLOR_CODE[color]}-${SIZE_LIST[i]}`, color, SIZE_LIST[i], stocks[i]],
+      });
   }
   // Samakan FAQ lama dengan pertanyaan pada desain halaman Kontak.
   const faqUpdates = [
@@ -281,13 +337,20 @@ async function migratePhotosAndVariants() {
     ['Apakah produk dapat ditukar?','Penukaran',null],
   ];
   for (const [q,cat,ans] of faqUpdates) {
-    if (ans) await db.run('UPDATE faqs SET category=?,answer=? WHERE question=?', cat,ans,q);
-    else await db.run('UPDATE faqs SET category=? WHERE question=?', cat,q);
+    if (ans) statements.push({ sql: 'UPDATE faqs SET category=?,answer=? WHERE question=?', args: [cat,ans,q] });
+    else statements.push({ sql: 'UPDATE faqs SET category=? WHERE question=?', args: [cat,q] });
   }
-  await db.run("UPDATE faqs SET question='Bagaimana cara melacak pesanan saya?',category='Pesanan' WHERE question='Bagaimana cara mengecek status pesanan?'");
-  if (!await db.get("SELECT id FROM faqs WHERE question='Metode pembayaran apa saja yang tersedia?'"))
-    await db.run('INSERT INTO faqs(question,answer,category) VALUES(?,?,?)', 'Metode pembayaran apa saja yang tersedia?','Kami menerima QRIS, transfer bank, dan dompet digital. Detail pembayaran tampil setelah kamu menyelesaikan checkout.','Pembayaran');
-  await db.run("UPDATE store_settings SET value='Tangerang, Banten' WHERE key='address' AND value='Tigaraksa,Tangerang'");
+  statements.push({ sql: "UPDATE faqs SET question='Bagaimana cara melacak pesanan saya?',category='Pesanan' WHERE question='Bagaimana cara mengecek status pesanan?'" });
+  statements.push({
+    sql: `INSERT INTO faqs(question,answer,category)
+          SELECT ?,?,? WHERE NOT EXISTS (SELECT 1 FROM faqs WHERE question=?)`,
+    args: ['Metode pembayaran apa saja yang tersedia?',
+      'Kami menerima QRIS, transfer bank, dan dompet digital. Detail pembayaran tampil setelah kamu menyelesaikan checkout.',
+      'Pembayaran', 'Metode pembayaran apa saja yang tersedia?'],
+  });
+  statements.push({ sql: "UPDATE store_settings SET value='Tangerang, Banten' WHERE key='address' AND value='Tigaraksa,Tangerang'" });
+  statements.push({ sql: "UPDATE products SET image = REPLACE(image, 'images/', 'foto/') WHERE image LIKE 'images/%'" });
+  await db.batch(statements);
 }
 
 
@@ -295,21 +358,22 @@ async function migratePhotosAndVariants() {
 // kosong), lalu migrasi foto/varian. Handler menunggu promise ini.
 const initPromise = (async () => {
   await db.exec(fs.readFileSync(path.join(ROOT, 'database', 'schema.sql'), 'utf8'));
-  await ensureColumn('products','review_count','INTEGER DEFAULT 0');
-  await ensureColumn('products','weight','INTEGER DEFAULT 0');
-  await ensureColumn('products','display_category',"TEXT DEFAULT ''");
-  await ensureColumn('products','filter_category',"TEXT DEFAULT ''");
-  await ensureColumn('product_reviews','title',"TEXT DEFAULT ''");
-  await ensureColumn('product_reviews','variant',"TEXT DEFAULT ''");
-  await ensureColumn('product_reviews','helpful','INTEGER DEFAULT 0');
-  await ensureColumn('product_reviews','reply',"TEXT DEFAULT ''");
-  await ensureColumn('orders','email',"TEXT DEFAULT ''");
-  await ensureColumn('orders','postal_code',"TEXT DEFAULT ''");
-  await ensureColumn('orders','note',"TEXT DEFAULT ''");
-  await ensureColumn('orders','payment_method',"TEXT DEFAULT 'BCA Virtual Account'");
-  await ensureColumn('custom_print_requests','design_file',"TEXT DEFAULT ''");
-  await ensureColumn('custom_print_requests','project_name',"TEXT DEFAULT ''");
-  try { await db.exec("UPDATE products SET image = REPLACE(image, 'images/', 'foto/') WHERE image LIKE 'images/%'"); } catch {}
+  await ensureColumns([
+    ['products','review_count','INTEGER DEFAULT 0'],
+    ['products','weight','INTEGER DEFAULT 0'],
+    ['products','display_category',"TEXT DEFAULT ''"],
+    ['products','filter_category',"TEXT DEFAULT ''"],
+    ['product_reviews','title',"TEXT DEFAULT ''"],
+    ['product_reviews','variant',"TEXT DEFAULT ''"],
+    ['product_reviews','helpful','INTEGER DEFAULT 0'],
+    ['product_reviews','reply',"TEXT DEFAULT ''"],
+    ['orders','email',"TEXT DEFAULT ''"],
+    ['orders','postal_code',"TEXT DEFAULT ''"],
+    ['orders','note',"TEXT DEFAULT ''"],
+    ['orders','payment_method',"TEXT DEFAULT 'BCA Virtual Account'"],
+    ['custom_print_requests','design_file',"TEXT DEFAULT ''"],
+    ['custom_print_requests','project_name',"TEXT DEFAULT ''"],
+  ]);
   await seed();
   await migratePhotosAndVariants();
 })();
