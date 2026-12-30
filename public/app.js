@@ -1419,20 +1419,31 @@ function paymentPage({ crumbTitle, codeLabel, total, summaryRows, productHtml, m
             <button class="btn btn-outline-navy btn-sm" id="copyVa" type="button">Salin nomor</button>
           </div>
         </div>
+        <div class="qris-card" id="qrisCard" hidden>
+          <div class="qris-head">
+            <span class="qris-wordmark">QR<i>IS</i></span>
+            <span class="qris-badge" id="qrisBadge">Simulasi</span>
+          </div>
+          <p class="qris-merchant" id="qrisMerchant">DIARIZ CLOTHING</p>
+          <img class="qris-img" id="qrisImg" alt="Kode QRIS DIARIZ CLOTHING untuk pembayaran ${esc(codeLabel)}">
+          <p class="qris-amount">${rp(total)}</p>
+          <p class="small muted">Kode pesanan ${esc(codeLabel)}</p>
+          <p class="qris-note" id="qrisNote">Memuat kode QR…</p>
+        </div>
         <div class="kv"><span>Total pembayaran</span><b style="font-size:20px">${rp(total)}</b></div>
         <div class="kv"><span>Batas bayar: ${fmtDate(deadline.toISOString())}, ${String(deadline.getHours()).padStart(2, '0')}.${String(deadline.getMinutes()).padStart(2, '0')} WIB</span>
           <b class="countdown" id="countdown">23 : 59 : 59</b></div>
-        <div class="alert" style="margin-top:22px">${icon('info')}<span>Simulasi pembayaran · Nomor VA dan hitung mundur hanya contoh visual, bukan tagihan aktif.</span></div>
+        <div class="alert" style="margin-top:22px">${icon('info')}<span id="payAlertText">Simulasi pembayaran · Nomor VA dan hitung mundur hanya contoh visual, bukan tagihan aktif.</span></div>
       </section>
       <section class="panel">
-        <h3>Cara membayar melalui BCA mobile</h3>
-        <ol class="howto">
+        <h3 id="howtoTitle">Cara membayar melalui BCA mobile</h3>
+        <ol class="howto" id="howtoList">
           <li>Buka BCA mobile, pilih m-BCA lalu m-Transfer.</li>
           <li>Pilih BCA Virtual Account dan masukkan nomor di atas.</li>
           <li>Periksa nama DIARIZ CLOTHING dan tagihan ${rp(total)}. Lalu simpan bukti pembayaran.</li>
         </ol>
-        <h3 style="margin-top:26px">Melalui ATM / internet banking</h3>
-        <p class="muted" style="line-height:1.75">Pilih Transfer → Virtual Account. Masukkan nomor VA dan ikuti instruksi bank hingga transaksi selesai.</p>
+        <h3 style="margin-top:26px" id="howtoAltTitle">Melalui ATM / internet banking</h3>
+        <p class="muted" style="line-height:1.75" id="howtoAltText">Pilih Transfer → Virtual Account. Masukkan nomor VA dan ikuti instruksi bank hingga transaksi selesai.</p>
         <div class="btn-row" style="margin-top:30px">
           <button class="btn" id="paidBtn">Saya sudah membayar</button>
           <a class="btn btn-outline-navy" href="${backHref}">Ganti metode</a>
@@ -1448,15 +1459,71 @@ function paymentPage({ crumbTitle, codeLabel, total, summaryRows, productHtml, m
     </aside>
   </div></div>`;
   let currentMethod = method;
-  document.querySelectorAll('#payTabs .method-tab').forEach(tab => tab.onclick = () => {
-    document.querySelectorAll('#payTabs .method-tab').forEach(t => t.classList.remove('on'));
-    tab.classList.add('on');
-    currentMethod = tab.dataset.method;
+  let qrisLoaded = false;
+  const orderCode = codeLabel.replace(/^#/, '');
+  async function loadQris() {
+    if (qrisLoaded) return;
+    qrisLoaded = true;
+    try {
+      const info = await api(`/api/qris?amount=${encodeURIComponent(total)}&code=${encodeURIComponent(orderCode)}`);
+      document.getElementById('qrisImg').src = info.svg_url;
+      document.getElementById('qrisMerchant').textContent = info.merchant;
+      const badge = document.getElementById('qrisBadge');
+      const note = document.getElementById('qrisNote');
+      if (info.mode === 'asli') {
+        badge.textContent = 'QRIS Asli';
+        badge.classList.add('live');
+        note.textContent = 'Pindai kode QR ini dengan e-wallet atau m-banking apa pun, periksa nama merchant dan nominalnya, lalu selesaikan pembayaran. Setelah itu tekan "Saya sudah membayar".';
+        document.getElementById('payAlertText').textContent =
+          'QRIS asli · Pembayaran masuk ke akun merchant DIARIZ CLOTHING. Konfirmasi status di website masih manual, jadi tekan "Saya sudah membayar" setelah transaksi selesai.';
+      } else {
+        badge.textContent = 'Simulasi';
+        note.textContent = 'Kode QR ini berisi teks demo pesananmu dan bisa dipindai untuk melihat isinya, tetapi bukan tagihan aktif dan tidak bisa dipakai membayar sungguhan.';
+        document.getElementById('payAlertText').textContent =
+          'Simulasi QRIS · Kode QR dan hitung mundur hanya contoh untuk demo/tugas, bukan tagihan aktif. Tekan "Saya sudah membayar" untuk melanjutkan simulasi.';
+      }
+    } catch {
+      qrisLoaded = false;
+      document.getElementById('qrisNote').textContent = 'Kode QR gagal dimuat. Periksa koneksi lalu pilih ulang tab QRIS.';
+    }
+  }
+  function updateMethod(nextMethod) {
+    currentMethod = nextMethod;
+    document.querySelectorAll('#payTabs .method-tab').forEach(t =>
+      t.classList.toggle('on', t.dataset.method === currentMethod));
     document.getElementById('payMethodName').textContent = currentMethod;
-    document.getElementById('vaLabel').textContent = currentMethod === 'QRIS'
-      ? 'Kode QRIS contoh (simulasi)' : currentMethod.startsWith('Transfer') ? 'Nomor rekening tujuan contoh' : 'Nomor virtual account contoh';
-    document.getElementById('vaNumber').textContent = currentMethod === 'QRIS' ? 'QRIS · DIARIZ CLOTHING' : va;
-  });
+    const isQris = currentMethod === 'QRIS';
+    document.getElementById('vaBox').hidden = isQris;
+    document.getElementById('qrisCard').hidden = !isQris;
+    if (!isQris) {
+      document.getElementById('vaLabel').textContent = currentMethod.startsWith('Transfer')
+        ? 'Nomor rekening tujuan contoh' : 'Nomor virtual account contoh';
+      document.getElementById('vaNumber').textContent = va;
+      document.getElementById('payAlertText').textContent =
+        'Simulasi pembayaran · Nomor VA dan hitung mundur hanya contoh visual, bukan tagihan aktif.';
+      document.getElementById('howtoTitle').textContent = 'Cara membayar melalui BCA mobile';
+      document.getElementById('howtoList').innerHTML = `
+        <li>Buka BCA mobile, pilih m-BCA lalu m-Transfer.</li>
+        <li>Pilih BCA Virtual Account dan masukkan nomor di atas.</li>
+        <li>Periksa nama DIARIZ CLOTHING dan tagihan ${rp(total)}. Lalu simpan bukti pembayaran.</li>`;
+      document.getElementById('howtoAltTitle').textContent = 'Melalui ATM / internet banking';
+      document.getElementById('howtoAltText').textContent =
+        'Pilih Transfer → Virtual Account. Masukkan nomor VA dan ikuti instruksi bank hingga transaksi selesai.';
+    } else {
+      document.getElementById('howtoTitle').textContent = 'Cara membayar dengan QRIS';
+      document.getElementById('howtoList').innerHTML = `
+        <li>Buka aplikasi e-wallet atau m-banking yang mendukung QRIS (DANA, GoPay, OVO, BCA mobile, dan lainnya).</li>
+        <li>Pilih menu Pindai / Scan QR, lalu arahkan kamera ke kode QR di atas.</li>
+        <li>Periksa nama merchant DIARIZ CLOTHING dan nominal ${rp(total)}, lalu konfirmasi dengan PIN kamu.</li>`;
+      document.getElementById('howtoAltTitle').textContent = 'Setelah membayar';
+      document.getElementById('howtoAltText').textContent =
+        'Simpan bukti pembayaran, lalu tekan tombol "Saya sudah membayar" di bawah agar status pesanan berubah menjadi diproses.';
+      loadQris();
+    }
+  }
+  document.querySelectorAll('#payTabs .method-tab').forEach(tab =>
+    tab.onclick = () => updateMethod(tab.dataset.method));
+  updateMethod(currentMethod);
   document.getElementById('copyVa').onclick = async () => {
     const text = document.getElementById('vaNumber').textContent.replace(/\s/g, '');
     try { await navigator.clipboard.writeText(text); toast('Nomor pembayaran disalin.'); }
@@ -3031,6 +3098,28 @@ function afterAuth(user) {
   location.hash = target || (user.role === 'admin' ? '#/admin' : '#/');
   if ((location.hash || '') === '#/') router();
 }
+async function viewGoogleCallback(query) {
+  setTitle('Masuk dengan Google');
+  const googleToken = query.get('token') || '';
+  // Bersihkan token dari URL secepatnya, sebelum request apa pun.
+  history.replaceState(null, '', location.pathname + location.search + '#/auth/google');
+  app.innerHTML = `<div class="wrap section"><div class="empty">
+    <h3>Sebentar ya…</h3><p>Kami sedang menyelesaikan masuk dengan Google.</p></div></div>`;
+  if (!googleToken) {
+    location.hash = '#/masuk?pesan=' + encodeURIComponent('Masuk dengan Google gagal. Silakan coba lagi.');
+    return;
+  }
+  token = googleToken;
+  try {
+    const user = await api('/api/auth/me');
+    saveSession({ token: googleToken, user });
+    toast(`Selamat datang, ${user.name.split(' ')[0]}! Kamu masuk dengan Google.`);
+    afterAuth(user);
+  } catch {
+    token = '';
+    location.hash = '#/masuk?pesan=' + encodeURIComponent('Sesi Google tidak bisa diverifikasi. Silakan coba masuk lagi.');
+  }
+}
 async function viewLogin() {
   setTitle('Masuk');
   if (me) { location.hash = me.role === 'admin' ? '#/admin' : '#/profil'; return; }
@@ -3040,6 +3129,7 @@ async function viewLogin() {
     <section class="auth-form">
       <h2>Selamat datang</h2>
       <p class="lead">Masuk ke akun DIARIZ kamu untuk melanjutkan.</p>
+      ${parseRoute().query.get('pesan') ? `<div class="alert alert-error" style="margin-bottom:22px">${icon('info')}<span>${esc(parseRoute().query.get('pesan'))}</span></div>` : ''}
       <form id="loginForm" novalidate>
         <div class="field"><label class="flabel" for="loginEmail">Email atau username <span class="req">*</span></label>
           <input id="loginEmail" type="text" autocomplete="username" placeholder="pelanggan@diariz.id"></div>
@@ -3054,7 +3144,7 @@ async function viewLogin() {
       </form>
       <div class="auth-alt">atau masuk dengan</div>
       <div class="social-row">
-        <button class="btn btn-outline-navy" type="button" data-social="Google">Google</button>
+        <a class="btn btn-outline-navy" href="/api/auth/google">Google</a>
         <button class="btn btn-outline-navy" type="button" data-social="Facebook">Facebook</button>
       </div>
       <p style="text-align:center;margin-top:28px">Belum punya akun? <a class="text-link" href="#/daftar">Buat Akun</a></p>
@@ -3135,10 +3225,17 @@ async function viewRegister() {
           <span>Saya menyetujui <a class="text-link" href="#/kebijakan">syarat &amp; ketentuan</a> dan <a class="text-link" href="#/kebijakan">kebijakan privasi</a> DIARIZ.</span></label>
         <button class="btn btn-block" type="submit" id="registerSubmit" style="margin-top:22px">Buat Akun</button>
       </form>
+      <div class="auth-alt">atau daftar dengan</div>
+      <div class="social-row">
+        <a class="btn btn-outline-navy" href="/api/auth/google">Google</a>
+        <button class="btn btn-outline-navy" type="button" data-social="Facebook">Facebook</button>
+      </div>
       <p style="text-align:center;margin-top:28px">Sudah punya akun? <a class="text-link" href="#/masuk">Kembali ke Login</a></p>
     </section>
   </div></div>`;
   bindPasswordToggles();
+  document.querySelectorAll('[data-social]').forEach(btn => btn.onclick = () =>
+    toast(`Masuk dengan ${btn.dataset.social} belum diaktifkan di versi demo ini. Gunakan email dan kata sandi ya.`));
   document.getElementById('registerForm').onsubmit = async (e) => {
     e.preventDefault();
     const name = document.getElementById('regName'), email = document.getElementById('regEmail'),
@@ -4510,6 +4607,7 @@ async function router() {
     else if (a === 'sablon' && b === 'berhasil' && c) await viewOrderSuccess(c, true);
     else if (a === 'faq') await viewFaq();
     else if (a === 'kontak') await viewContact();
+    else if (a === 'auth' && b === 'google') await viewGoogleCallback(query);
     else if (a === 'masuk') await viewLogin();
     else if (a === 'daftar') await viewRegister();
     else if (a === 'lupa') await viewForgot();

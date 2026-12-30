@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS users (
   phone TEXT DEFAULT '',
   address TEXT DEFAULT '',
   password_hash TEXT NOT NULL,
+  google_id TEXT DEFAULT '', -- terisi bila akun terhubung ke Login Google
   role TEXT NOT NULL DEFAULT 'pelanggan', -- pelanggan | admin
   created_at TEXT DEFAULT (datetime('now','localtime'))
 );

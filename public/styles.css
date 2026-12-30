@@ -397,6 +397,16 @@ td .strong{font-family:var(--body);font-weight:700;font-size:14px}
 .method-tab{padding:13px 26px;border-radius:999px;border:1px solid var(--line);background:#fff;font-family:var(--font);font-weight:700;color:var(--navy)}
 .method-tab.on{background:var(--navy);color:#fff;border-color:var(--navy)}
 .va-box{background:var(--cream);border-radius:var(--r);padding:24px;margin:22px 0}
+.qris-card{background:var(--cream);border:1px solid var(--line);border-radius:var(--r-lg);padding:28px;margin:22px 0;text-align:center}
+.qris-head{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:6px}
+.qris-wordmark{font-family:var(--font);font-weight:800;font-size:30px;letter-spacing:.14em;color:var(--navy)}
+.qris-wordmark i{font-style:normal;color:var(--orange)}
+.qris-badge{background:var(--orange);color:#fff;font-weight:800;font-size:12px;letter-spacing:.08em;text-transform:uppercase;padding:7px 14px;border-radius:999px}
+.qris-badge.live{background:var(--green)}
+.qris-merchant{font-family:var(--font);font-weight:800;color:var(--navy);font-size:18px;letter-spacing:.04em}
+.qris-img{width:min(300px,80vw);height:auto;background:#fff;border-radius:16px;padding:10px;margin:18px auto 6px;display:block;box-shadow:0 10px 30px rgba(23,37,61,.10)}
+.qris-amount{font-family:var(--font);font-weight:800;font-size:26px;color:var(--navy);margin-top:12px}
+.qris-note{color:var(--muted);font-size:13.5px;line-height:1.7;max-width:460px;margin:10px auto 0}
 .va-number{font-family:var(--mono);font-size:clamp(22px,3.4vw,32px);font-weight:700;letter-spacing:.06em;color:var(--navy);word-break:break-all}
 .countdown{font-family:var(--mono);font-weight:700;color:var(--orange-dark);font-size:20px}
 .howto{margin:18px 0 18px 20px;line-height:2;color:var(--ink)}

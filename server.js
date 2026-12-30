@@ -199,6 +199,377 @@ async function authUser(req) {
 }
 const pubUser = (u) => u && ({ id: u.id, name: u.name, email: u.email, phone: u.phone, address: u.address, role: u.role });
 
+// ---------- Login dengan Google (OAuth 2.0) ----------
+// Aktif hanya bila GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET diisi lewat
+// environment (mis. Vercel). Secret tidak pernah ditulis di kode/README.
+// Data pengguna tetap disimpan di Turso/SQLite; Google hanya memverifikasi
+// identitas. GOOGLE_TOKEN_URL/GOOGLE_USERINFO_URL hanya untuk pengujian
+// lokal dengan mock; default-nya endpoint Google asli.
+const envClean = (name) => (process.env[name] || '').trim().replace(/^["']|["']$/g, '');
+const GOOGLE_CLIENT_ID = envClean('GOOGLE_CLIENT_ID');
+const GOOGLE_CLIENT_SECRET = envClean('GOOGLE_CLIENT_SECRET');
+const GOOGLE_TOKEN_URL = envClean('GOOGLE_TOKEN_URL') || 'https://oauth2.googleapis.com/token';
+const GOOGLE_USERINFO_URL = envClean('GOOGLE_USERINFO_URL') || 'https://openidconnect.googleapis.com/v1/userinfo';
+const googleConfigured = () => Boolean(GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET);
+function googleRedirectUri(req) {
+  const override = envClean('GOOGLE_REDIRECT_URI');
+  if (override) return override;
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost:3000').split(',')[0].trim();
+  const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim()
+    || (/^(localhost|127\.0\.0\.1)(:|$)/.test(host) ? 'http' : 'https');
+  return `${proto}://${host}/api/auth/google/callback`;
+}
+// State anti-CSRF: nonce + expiry, ditandatangani HMAC secret sesi.
+function makeGoogleState() {
+  const payload = Buffer.from(JSON.stringify({ n: crypto.randomBytes(16).toString('hex'), exp: Date.now() + 10 * 60 * 1000 })).toString('base64url');
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update('google-state:' + payload).digest('base64url');
+  return payload + '.' + sig;
+}
+function verifyGoogleState(state) {
+  try {
+    const [payload, sig] = String(state || '').split('.');
+    if (!payload || !sig) return false;
+    const expected = crypto.createHmac('sha256', SESSION_SECRET).update('google-state:' + payload).digest('base64url');
+    if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return false;
+    const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    return Boolean(data.n && data.exp > Date.now());
+  } catch { return false; }
+}
+const redirect = (res, location) => { res.writeHead(302, { Location: location }); res.end(); };
+const googleLoginError = (res, pesan) => redirect(res, '/#/masuk?pesan=' + encodeURIComponent(pesan));
+function googleNotConfiguredPage(res) {
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+  res.end(`<!doctype html><html lang="id"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Login Google belum dikonfigurasi — DIARIZ CLOTHING</title></head>
+<body style="margin:0;font-family:Arial,Helvetica,sans-serif;background:#f7f5ef;color:#17253d">
+<main style="max-width:560px;margin:12vh auto;padding:36px;background:#fff;border:1px solid #e5e3dc;border-radius:16px">
+<p style="color:#f58220;font-weight:700;letter-spacing:.08em;margin:0 0 10px">DIARIZ CLOTHING</p>
+<h1 style="margin:0 0 14px;font-size:28px">Login Google belum dikonfigurasi</h1>
+<p style="line-height:1.7;color:#606b7a">Fitur Masuk dengan Google sudah terpasang di website, tetapi admin
+belum mengisi <b>GOOGLE_CLIENT_ID</b> dan <b>GOOGLE_CLIENT_SECRET</b> di Environment Variables Vercel.
+Setelah kedua variabel itu diisi dan website di-redeploy, tombol ini langsung bisa dipakai.
+Sementara itu, silakan masuk memakai email dan kata sandi seperti biasa.</p>
+<p style="margin-top:26px"><a href="/#/masuk" style="display:inline-block;background:#17253d;color:#fff;
+text-decoration:none;font-weight:700;padding:13px 24px;border-radius:999px">Kembali ke halaman masuk</a></p>
+</main></body></html>`);
+}
+async function googleCallback(req, res, q) {
+  if (q.get('error')) return googleLoginError(res, 'Masuk dengan Google dibatalkan. Kamu bisa mencoba lagi atau masuk memakai email.');
+  if (!googleConfigured()) return googleNotConfiguredPage(res);
+  if (!verifyGoogleState(q.get('state'))) return googleLoginError(res, 'Sesi masuk Google tidak valid atau sudah kedaluwarsa. Silakan coba lagi.');
+  const codeParam = q.get('code');
+  if (!codeParam) return googleLoginError(res, 'Google tidak mengirim kode masuk. Silakan coba lagi.');
+  try {
+    const tokenRes = await fetch(GOOGLE_TOKEN_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        code: codeParam, client_id: GOOGLE_CLIENT_ID, client_secret: GOOGLE_CLIENT_SECRET,
+        redirect_uri: googleRedirectUri(req), grant_type: 'authorization_code',
+      }),
+      signal: AbortSignal.timeout(10000),
+    });
+    const tokenData = await tokenRes.json().catch(() => ({}));
+    if (!tokenRes.ok || !tokenData.access_token) throw new Error('token exchange gagal');
+    const profileRes = await fetch(GOOGLE_USERINFO_URL, {
+      headers: { Authorization: 'Bearer ' + tokenData.access_token },
+      signal: AbortSignal.timeout(10000),
+    });
+    const profile = await profileRes.json().catch(() => ({}));
+    const email = String(profile.email || '').trim().toLowerCase();
+    const emailVerified = profile.email_verified === true || profile.email_verified === 'true';
+    if (!profileRes.ok || !profile.sub || !email || !emailVerified)
+      return googleLoginError(res, 'Akun Google kamu belum memiliki email terverifikasi, jadi belum bisa dipakai masuk.');
+    const googleId = String(profile.sub);
+    let user = await db.get('SELECT * FROM users WHERE google_id=?', googleId);
+    if (!user) {
+      user = await db.get('SELECT * FROM users WHERE lower(email)=?', email);
+      if (user) {
+        // Akun email lama dihubungkan ke Google, bukan dibuatkan akun baru.
+        await db.run('UPDATE users SET google_id=? WHERE id=?', googleId, user.id);
+        user = await db.get('SELECT * FROM users WHERE id=?', user.id);
+      } else {
+        const name = String(profile.name || '').trim() || email.split('@')[0];
+        // Password acak yang tidak diketahui siapa pun: akun Google tidak
+        // bisa dimasuki lewat formulir email/kata sandi.
+        const r = await db.run('INSERT INTO users(name,email,phone,address,password_hash,role,google_id) VALUES(?,?,?,?,?,?,?)',
+          name, email, '', '', hash(crypto.randomBytes(32).toString('hex')), 'pelanggan', googleId);
+        user = await db.get('SELECT * FROM users WHERE id=?', r.lastInsertRowid);
+      }
+    }
+    return redirect(res, '/#/auth/google?token=' + encodeURIComponent(makeToken(user)));
+  } catch (e) {
+    console.error('Login Google gagal:', fetchCause(e));
+    return googleLoginError(res, 'Masuk dengan Google gagal. Silakan coba lagi atau masuk memakai email.');
+  }
+}
+
+// ---------- QR code (encoder sendiri, mode byte, koreksi error M) ----------
+// Tanpa dependency dan tanpa layanan gambar pihak ketiga. Mendukung
+// versi 1-20 (payload byte sampai 666 karakter), cukup untuk QRIS.
+const QR_M_TABLE = [ // [total codeword, EC per blok, [[blok grup1, data/blok], [blok grup2, data/blok]]]
+  [26, 10, [[1, 16]]], [44, 16, [[1, 28]]], [70, 26, [[1, 44]]], [100, 18, [[2, 32]]],
+  [134, 24, [[2, 43]]], [172, 16, [[4, 27]]], [196, 18, [[4, 31]]], [242, 22, [[2, 38], [2, 39]]],
+  [292, 22, [[3, 36], [2, 37]]], [346, 26, [[4, 43], [1, 44]]], [404, 30, [[1, 50], [4, 51]]],
+  [466, 22, [[6, 36], [2, 37]]], [532, 22, [[8, 37], [1, 38]]], [581, 24, [[4, 40], [5, 41]]],
+  [655, 24, [[5, 41], [5, 42]]], [733, 28, [[7, 45], [3, 46]]], [815, 28, [[10, 46], [1, 47]]],
+  [901, 26, [[9, 43], [4, 44]]], [991, 26, [[3, 44], [11, 45]]], [1085, 26, [[3, 41], [13, 42]]],
+];
+const QR_ALIGNMENT = [null, [], [6, 18], [6, 22], [6, 26], [6, 30], [6, 34], [6, 22, 38],
+  [6, 24, 42], [6, 26, 46], [6, 28, 50], [6, 30, 54], [6, 32, 58], [6, 34, 62],
+  [6, 26, 46, 66], [6, 26, 48, 70], [6, 26, 50, 74], [6, 30, 54, 78], [6, 30, 56, 82],
+  [6, 30, 58, 86], [6, 34, 62, 90]];
+const QR_REMAINDER = [0, 0, 7, 7, 7, 7, 7, 0, 0, 0, 0, 0, 0, 0, 3, 3, 3, 3, 3, 3, 3];
+const GF_EXP = new Array(512), GF_LOG = new Array(256);
+for (let i = 0, x = 1; i < 255; i++) { GF_EXP[i] = x; GF_LOG[x] = i; x <<= 1; if (x & 0x100) x ^= 0x11d; }
+for (let i = 255; i < 512; i++) GF_EXP[i] = GF_EXP[i - 255];
+const gfMul = (a, b) => (a && b) ? GF_EXP[GF_LOG[a] + GF_LOG[b]] : 0;
+function rsGenerator(degree) {
+  let poly = [1];
+  for (let i = 0; i < degree; i++) {
+    const next = new Array(poly.length + 1).fill(0);
+    for (let j = 0; j < poly.length; j++) {
+      next[j] ^= gfMul(poly[j], GF_EXP[i]);
+      next[j + 1] ^= poly[j];
+    }
+    poly = next;
+  }
+  return poly; // koefisien pangkat rendah ke tinggi, tanpa suku x^degree
+}
+function rsRemainder(data, gen) {
+  // Sisa pembagian data * x^degree oleh polinomial generator (gen
+  // berkoefisien pangkat rendah ke tinggi). Terverifikasi uji sindrom:
+  // data+ecc dievaluasi di alpha^0..alpha^(degree-1) semuanya nol.
+  const result = new Array(gen.length - 1).fill(0);
+  for (const b of data) {
+    const factor = b ^ result.shift();
+    result.push(0);
+    for (let i = 0; i < result.length; i++) result[i] ^= gfMul(gen[gen.length - 2 - i], factor);
+  }
+  return result;
+}
+function qrDataCodewords(bytes, version) {
+  const [, , groups] = QR_M_TABLE[version - 1];
+  const dataCapacity = groups.reduce((s, [n, d]) => s + n * d, 0);
+  const bits = [];
+  const push = (value, length) => { for (let i = length - 1; i >= 0; i--) bits.push((value >>> i) & 1); };
+  push(0b0100, 4);                       // mode byte
+  push(bytes.length, version <= 9 ? 8 : 16);
+  for (const b of bytes) push(b, 8);
+  const capacityBits = dataCapacity * 8;
+  push(0, Math.min(4, capacityBits - bits.length)); // terminator
+  while (bits.length % 8) bits.push(0);
+  const out = [];
+  for (let i = 0; i < bits.length; i += 8) out.push(bits.slice(i, i + 8).reduce((v, bit) => (v << 1) | bit, 0));
+  for (let pad = 0xec; out.length < dataCapacity; pad ^= 0xec ^ 0x11) out.push(pad);
+  return out;
+}
+function qrInterleavedCodewords(bytes, version) {
+  const [, ecPerBlock, groups] = QR_M_TABLE[version - 1];
+  const data = qrDataCodewords(bytes, version);
+  const gen = rsGenerator(ecPerBlock);
+  const blocks = [];
+  let offset = 0;
+  for (const [count, size] of groups) for (let i = 0; i < count; i++) {
+    const block = data.slice(offset, offset + size); offset += size;
+    blocks.push({ data: block, ec: rsRemainder(block, gen) });
+  }
+  const out = [];
+  const maxData = Math.max(...blocks.map(b => b.data.length));
+  for (let i = 0; i < maxData; i++) for (const b of blocks) if (i < b.data.length) out.push(b.data[i]);
+  for (let i = 0; i < ecPerBlock; i++) for (const b of blocks) out.push(b.ec[i]);
+  return out;
+}
+function qrMatrix(text) {
+  const bytes = [...Buffer.from(String(text), 'utf8')];
+  let version = 0;
+  for (let v = 1; v <= 20; v++) {
+    const [, , groups] = QR_M_TABLE[v - 1];
+    const capacity = groups.reduce((s, [n, d]) => s + n * d, 0);
+    if (4 + (v <= 9 ? 8 : 16) + bytes.length * 8 <= capacity * 8) { version = v; break; }
+  }
+  if (!version) throw new Error('Payload QR terlalu panjang.');
+  const size = version * 4 + 17;
+  const modules = Array.from({ length: size }, () => new Array(size).fill(null));
+  const isFunction = Array.from({ length: size }, () => new Array(size).fill(false));
+  const setFn = (x, y, dark) => { if (x >= 0 && x < size && y >= 0 && y < size) { modules[y][x] = dark; isFunction[y][x] = true; } };
+  // Pola timing
+  for (let i = 0; i < size; i++) { setFn(6, i, i % 2 === 0); setFn(i, 6, i % 2 === 0); }
+  // Pola finder + separator di tiga sudut
+  const finder = (cx, cy) => {
+    for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
+      const dist = Math.max(Math.abs(dx), Math.abs(dy));
+      setFn(cx + dx, cy + dy, dist !== 2 && dist !== 4);
+    }
+  };
+  finder(3, 3); finder(size - 4, 3); finder(3, size - 4);
+  // Pola alignment
+  const centers = QR_ALIGNMENT[version];
+  for (const cy of centers) for (const cx of centers) {
+    if ((cx === centers[0] && cy === centers[0]) || (cx === centers[0] && cy === centers[centers.length - 1])
+      || (cx === centers[centers.length - 1] && cy === centers[0])) continue;
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++)
+      setFn(cx + dx, cy + dy, Math.max(Math.abs(dx), Math.abs(dy)) !== 1);
+  }
+  // Cadangan area format info + modul gelap selalu
+  for (let i = 0; i <= 5; i++) setFn(8, i, false);
+  setFn(8, 7, false); setFn(8, 8, false); setFn(7, 8, false);
+  for (let i = 9; i < 15; i++) setFn(14 - i, 8, false);
+  for (let i = 0; i < 8; i++) setFn(size - 1 - i, 8, false);
+  for (let i = 8; i < 15; i++) setFn(8, size - 15 + i, false);
+  setFn(8, size - 8, true);
+  // Info versi untuk versi >= 7
+  if (version >= 7) {
+    let rem = version;
+    for (let i = 0; i < 12; i++) rem = (rem << 1) ^ (((rem >>> 11) & 1) * 0x1f25);
+    const bits = (version << 12) | rem;
+    for (let i = 0; i < 18; i++) {
+      const dark = ((bits >>> i) & 1) === 1;
+      setFn(Math.floor(i / 3), i % 3 + size - 11, dark);
+      setFn(i % 3 + size - 11, Math.floor(i / 3), dark);
+    }
+  }
+  // Tempatkan bit data (zigzag dari kanan bawah, lewati kolom 6)
+  const codewords = qrInterleavedCodewords(bytes, version);
+  const dataBits = [];
+  for (const cw of codewords) for (let i = 7; i >= 0; i--) dataBits.push((cw >>> i) & 1);
+  for (let i = 0; i < QR_REMAINDER[version]; i++) dataBits.push(0);
+  let bitIndex = 0;
+  for (let right = size - 1; right >= 1; right -= 2) {
+    if (right === 6) right = 5;
+    for (let vert = 0; vert < size; vert++) {
+      for (let j = 0; j < 2; j++) {
+        const x = right - j;
+        const upward = ((right + 1) & 2) === 0;
+        const y = upward ? size - 1 - vert : vert;
+        if (!isFunction[y][x]) modules[y][x] = bitIndex < dataBits.length ? dataBits[bitIndex++] === 1 : false;
+      }
+    }
+  }
+  const maskBit = (mask, x, y) => {
+    switch (mask) {
+      case 0: return (x + y) % 2 === 0;
+      case 1: return y % 2 === 0;
+      case 2: return x % 3 === 0;
+      case 3: return (x + y) % 3 === 0;
+      case 4: return (Math.floor(x / 3) + Math.floor(y / 2)) % 2 === 0;
+      case 5: return (x * y) % 2 + (x * y) % 3 === 0;
+      case 6: return ((x * y) % 2 + (x * y) % 3) % 2 === 0;
+      default: return ((x + y) % 2 + (x * y) % 3) % 2 === 0;
+    }
+  };
+  const drawFormat = (grid, mask) => {
+    const data = mask; // bit level EC "M" = 00, jadi data = 00 << 3 | mask
+    let rem = data;
+    for (let i = 0; i < 10; i++) rem = (rem << 1) ^ (((rem >>> 9) & 1) * 0x537);
+    const bits = ((data << 10) | rem) ^ 0x5412;
+    const bit = (i) => ((bits >>> i) & 1) === 1;
+    for (let i = 0; i <= 5; i++) grid[i][8] = bit(i);
+    grid[7][8] = bit(6); grid[8][8] = bit(7); grid[8][7] = bit(8);
+    for (let i = 9; i < 15; i++) grid[8][14 - i] = bit(i);
+    for (let i = 0; i < 8; i++) grid[8][size - 1 - i] = bit(i);
+    for (let i = 8; i < 15; i++) grid[size - 15 + i][8] = bit(i);
+    grid[size - 8][8] = true;
+  };
+  const penalty = (grid) => {
+    let score = 0;
+    const lines = [...grid, ...grid[0].map((_, x) => grid.map(row => row[x]))];
+    for (const line of lines) { // aturan 1: deretan modul sama >= 5
+      let runColor = line[0], runLen = 1;
+      for (let i = 1; i <= line.length; i++) {
+        if (i < line.length && line[i] === runColor) runLen++;
+        else { if (runLen >= 5) score += 3 + (runLen - 5); runColor = line[i]; runLen = 1; }
+      }
+      for (let i = 0; i + 11 <= line.length; i++) { // aturan 3: pola mirip finder
+        const s = line.slice(i, i + 11).map(v => v ? '1' : '0').join('');
+        if (s === '10111010000' || s === '00001011101') score += 40;
+      }
+    }
+    for (let y = 0; y + 1 < size; y++) for (let x = 0; x + 1 < size; x++) // aturan 2: blok 2x2
+      if (grid[y][x] === grid[y][x + 1] && grid[y][x] === grid[y + 1][x] && grid[y][x] === grid[y + 1][x + 1]) score += 3;
+    const dark = grid.flat().filter(Boolean).length; // aturan 4: proporsi gelap
+    const percent = dark * 100 / (size * size);
+    score += Math.floor(Math.abs(percent - 50) / 5) * 10;
+    return score;
+  };
+  let best = null, bestScore = Infinity;
+  for (let mask = 0; mask < 8; mask++) {
+    const grid = modules.map(row => row.slice());
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++)
+      if (!isFunction[y][x] && maskBit(mask, x, y)) grid[y][x] = !grid[y][x];
+    drawFormat(grid, mask);
+    const score = penalty(grid);
+    if (score < bestScore) { bestScore = score; best = grid; }
+  }
+  return { version, size, modules: best };
+}
+function qrSvg(text) {
+  const { size, modules } = qrMatrix(text);
+  const quiet = 4, total = size + quiet * 2;
+  let pathData = '';
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++)
+    if (modules[y][x]) pathData += `M${x + quiet} ${y + quiet}h1v1h-1z`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${total} ${total}" role="img" aria-label="Kode QR pembayaran">`
+    + `<rect width="${total}" height="${total}" fill="#ffffff"/>`
+    + `<path d="${pathData}" fill="#17253d"/></svg>`;
+}
+
+// ---------- QRIS ----------
+// QRIS asli hanya bila QRIS_PAYLOAD (payload statis merchant milik pemilik
+// toko) diisi lewat environment; payload itu diubah jadi dinamis dengan
+// nominal pesanan. Tanpa env itu, QR berisi teks demo berlabel simulasi —
+// bukan tagihan aktif dan tidak bisa dipakai membayar sungguhan.
+function crc16Ccitt(str) {
+  let crc = 0xffff;
+  for (let i = 0; i < str.length; i++) {
+    crc ^= str.charCodeAt(i) << 8;
+    for (let j = 0; j < 8; j++) crc = (crc & 0x8000) ? ((crc << 1) ^ 0x1021) : (crc << 1);
+    crc &= 0xffff;
+  }
+  return crc.toString(16).toUpperCase().padStart(4, '0');
+}
+function parseEmvTlv(payload) {
+  const tags = [];
+  let i = 0;
+  while (i < payload.length) {
+    if (i + 4 > payload.length) return null;
+    const tag = payload.slice(i, i + 2);
+    const len = Number(payload.slice(i + 2, i + 4));
+    if (!/^\d{2}$/.test(tag) || !Number.isInteger(len) || i + 4 + len > payload.length) return null;
+    tags.push({ tag, value: payload.slice(i + 4, i + 4 + len) });
+    i += 4 + len;
+  }
+  return tags.length ? tags : null;
+}
+function dynamicQrisPayload(staticPayload, amount) {
+  const tags = parseEmvTlv(String(staticPayload || '').trim());
+  if (!tags || !tags.some(t => t.tag === '00')) return null;
+  const out = [];
+  let amountInserted = false;
+  for (const t of tags) {
+    if (t.tag === '63' || t.tag === '54') continue; // CRC & nominal lama dibuang
+    if (!amountInserted && t.tag > '54') {
+      out.push({ tag: '54', value: String(amount) });
+      amountInserted = true;
+    }
+    out.push(t.tag === '01' ? { tag: '01', value: '12' } : t); // 11 statis -> 12 dinamis
+  }
+  if (!amountInserted) out.push({ tag: '54', value: String(amount) });
+  const body = out.map(t => t.tag + String(t.value.length).padStart(2, '0') + t.value).join('') + '6304';
+  return body + crc16Ccitt(body);
+}
+function qrisInfo(amount, orderCode) {
+  const merchant = envClean('QRIS_MERCHANT_NAME') || 'DIARIZ CLOTHING';
+  const staticPayload = envClean('QRIS_PAYLOAD');
+  const dynamic = staticPayload ? dynamicQrisPayload(staticPayload, amount) : null;
+  if (dynamic) return { mode: 'asli', merchant, payload: dynamic };
+  return {
+    mode: 'simulasi', merchant,
+    payload: `${merchant} - SIMULASI QRIS - ${orderCode} - Rp${Number(amount).toLocaleString('id-ID')}`,
+  };
+}
+
 // ---------- seed ----------
 async function seed() {
   if ((await db.get('SELECT COUNT(*) c FROM users')).c > 0) return;
@@ -373,7 +744,11 @@ const initPromise = (async () => {
     ['orders','payment_method',"TEXT DEFAULT 'BCA Virtual Account'"],
     ['custom_print_requests','design_file',"TEXT DEFAULT ''"],
     ['custom_print_requests','project_name',"TEXT DEFAULT ''"],
+    ['users','google_id',"TEXT DEFAULT ''"],
   ]);
+  try {
+    await db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_id ON users(google_id) WHERE google_id <> ''");
+  } catch { /* indeks bantu saja; login Google tetap jalan tanpanya */ }
   await seed();
   await migratePhotosAndVariants();
 })();
@@ -418,6 +793,34 @@ async function api(req, res, url) {
       return json(res, 400, { error: 'Ukuran lampiran maksimal 20 MB.' });
     const r = await db.run('INSERT INTO contact_messages(name,email,whatsapp,category,order_code,subject,message,attachment_name) VALUES(?,?,?,?,?,?,?,?)', b.name, b.email, b.whatsapp, b.category, b.order_code || '', b.subject, b.message, b.attachment_name || '');
     return json(res, 201, { id: r.lastInsertRowid, message: 'Pesan terkirim. Tim DIARIZ akan membalas melalui email atau WhatsApp.' });
+  }
+
+  if (p === '/api/auth/providers' && m === 'GET')
+    return json(res, 200, { google: googleConfigured(), facebook: false });
+  if (p === '/api/auth/google' && m === 'GET') {
+    if (!googleConfigured()) return googleNotConfiguredPage(res);
+    const params = new URLSearchParams({
+      client_id: GOOGLE_CLIENT_ID, redirect_uri: googleRedirectUri(req),
+      response_type: 'code', scope: 'openid email profile',
+      access_type: 'online', prompt: 'select_account', state: makeGoogleState(),
+    });
+    return redirect(res, 'https://accounts.google.com/o/oauth2/v2/auth?' + params);
+  }
+  if (p === '/api/auth/google/callback' && m === 'GET') return googleCallback(req, res, q);
+  if ((p === '/api/qris' || p === '/api/qris.svg') && m === 'GET') {
+    const amount = Math.floor(Number(q.get('amount') || 0));
+    const orderCode = String(q.get('code') || 'DIARIZ').replace(/[^A-Za-z0-9-]/g, '').slice(0, 32) || 'DIARIZ';
+    if (!amount || amount < 1 || amount > 999999999)
+      return json(res, 400, { error: 'Nominal QRIS tidak valid.' });
+    const info = qrisInfo(amount, orderCode);
+    if (p === '/api/qris.svg') {
+      res.writeHead(200, { 'Content-Type': 'image/svg+xml; charset=utf-8', 'Cache-Control': 'no-store' });
+      return res.end(qrSvg(info.payload));
+    }
+    return json(res, 200, {
+      mode: info.mode, merchant: info.merchant, amount, code: orderCode,
+      svg_url: `/api/qris.svg?amount=${amount}&code=${encodeURIComponent(orderCode)}`,
+    });
   }
 
   if (p === '/api/auth/register' && m === 'POST') {

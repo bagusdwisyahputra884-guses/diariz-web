@@ -60,6 +60,107 @@ SQLite lokal seperti biasa (`diariz.db` di laptop; sementara di Vercel).
 Untuk menjalankan mode Turso di laptop, isi kedua variabel yang sama di
 terminal sebelum `node server.js`.
 
+## Login dengan Google (OAuth)
+
+Tombol **Google** di halaman masuk/daftar memakai Google OAuth asli
+(alur authorization code, tanpa dependency npm). Google hanya
+memverifikasi identitas; akun dan data tetap disimpan di Turso/SQLite
+seperti login email. Akun lama dengan email yang sama otomatis
+dihubungkan ke Google, bukan dibuatkan akun baru. Tombol Facebook masih
+tampilan saja.
+
+Fitur ini aktif setelah pemilik website mengisi Client ID dan Client
+Secret dari Google Cloud. Selama belum diisi, tombol Google menampilkan
+halaman penjelasan, bukan error.
+
+### Membuat OAuth Client di Google Cloud Console
+
+1. Buka <https://console.cloud.google.com>, masuk dengan akun Google
+   pemilik website, lalu buat proyek baru (mis. nama `DIARIZ CLOTHING`).
+2. Buka **APIs & Services → OAuth consent screen** (di tampilan baru:
+   **Google Auth Platform → Branding**). Pilih tipe pengguna
+   **External**, isi nama aplikasi `DIARIZ CLOTHING`, email dukungan,
+   dan email kontak pengembang, lalu simpan.
+3. Buka **APIs & Services → Credentials → Create Credentials → OAuth
+   client ID**. Application type: **Web application**, nama bebas
+   (mis. `DIARIZ Website`).
+4. Pada **Authorized redirect URIs**, tambahkan persis dua alamat ini:
+
+   - `https://diariz-web.vercel.app/api/auth/google/callback`
+   - `http://localhost:3000/api/auth/google/callback` (untuk uji lokal)
+
+   Alamat harus sama persis, termasuk `https`/`http` dan tanpa garis
+   miring di akhir.
+5. Klik **Create**. Google menampilkan **Client ID** dan
+   **Client Secret**. Client Secret bersifat rahasia: jangan ditulis di
+   kode, GitHub, atau chat.
+
+### Mengisi environment variable di Vercel
+
+1. Di Vercel, buka proyek website → **Settings → Environment
+   Variables**, tambahkan untuk Production:
+
+   - `GOOGLE_CLIENT_ID` = Client ID dari Google Cloud
+   - `GOOGLE_CLIENT_SECRET` = Client Secret dari Google Cloud
+
+2. **Redeploy** proyek (Deployments → ⋯ → Redeploy), karena environment
+   variable baru hanya terbaca deployment berikutnya.
+3. Buka website → **Masuk** → **Google**. Pilih akun Google; setelah
+   berhasil kamu langsung masuk dan akunmu tercatat di database (admin
+   bisa melihatnya di menu Pelanggan).
+
+Untuk uji lokal, isi kedua variabel yang sama di terminal sebelum
+`node server.js`, lalu buka `http://localhost:3000`.
+
+### Mode testing vs publish
+
+Selama OAuth consent screen berstatus **Testing**, hanya akun Google
+yang didaftarkan sebagai **Test users** di Google Cloud Console yang
+bisa masuk. Agar semua orang bisa memakai Login Google, buka OAuth
+consent screen lalu klik **Publish app** (status menjadi
+**In production**). Untuk scope dasar `openid email profile` seperti
+yang dipakai website ini, publikasi umumnya tidak memerlukan
+verifikasi Google yang panjang. Bila nanti scope sensitif ditambah,
+Google bisa meminta verifikasi tambahan.
+
+## QRIS di halaman pembayaran
+
+Saat metode **QRIS** dipilih di halaman pembayaran (produk maupun
+sablon), website menampilkan kartu QRIS berisi nama merchant, kode QR
+besar, nominal total, dan kode pesanan. Kode QR dibuat sendiri oleh
+server (`GET /api/qris.svg`) tanpa dependency dan tanpa layanan gambar
+pihak ketiga.
+
+Saat ini pemilik toko belum memiliki QRIS merchant, jadi yang tampil
+adalah **QRIS simulasi** berlabel jelas: kode QR-nya berisi teks demo
+pesanan (bisa dipindai untuk melihat isinya), tetapi bukan tagihan
+aktif dan tidak bisa dipakai membayar sungguhan. Tombol "Saya sudah
+membayar" tetap menjalankan simulasi seperti metode lain.
+
+### Mengaktifkan QRIS asli nanti
+
+1. Daftar QRIS merchant (mis. lewat bank/e-wallet penyedia QRIS untuk
+   usaha), lalu ambil **payload QRIS statis**-nya — string panjang yang
+   biasanya diawali `00020101...`. Bila penyedia hanya memberi gambar,
+   pindai gambar itu untuk membaca string payload-nya.
+2. Di Vercel → **Settings → Environment Variables**, tambahkan untuk
+   Production:
+
+   - `QRIS_PAYLOAD` = string payload QRIS statis milik merchant
+   - `QRIS_MERCHANT_NAME` = nama merchant yang ditampilkan (opsional,
+     default `DIARIZ CLOTHING`)
+
+3. **Redeploy**. Website otomatis mengubah payload statis menjadi QRIS
+   dinamis dengan nominal sesuai pesanan (tag 01 menjadi `010212`,
+   nominal di tag 54, CRC16 dihitung ulang), dan label pada kartu
+   berubah menjadi **QRIS Asli**.
+
+Catatan: dengan cara ini pembayaran pelanggan masuk langsung ke akun
+merchant pemilik toko, tetapi website belum menerima pemberitahuan
+otomatis (belum ada payment gateway/webhook), jadi konfirmasi status
+pesanan masih manual lewat tombol "Saya sudah membayar" dan
+pengecekan admin.
+
 ## Akun demo
 
 | Peran | Email | Password |
@@ -153,12 +254,16 @@ diariz-web/
 
 ## Catatan
 
-- Pembayaran Virtual Account, transfer bank, QRIS, DANA, dan GoPay bersifat
-  simulasi untuk demo/tugas; tidak ada tagihan aktif yang dibuat.
+- Pembayaran Virtual Account, transfer bank, DANA, dan GoPay bersifat
+  simulasi untuk demo/tugas; tidak ada tagihan aktif yang dibuat. QRIS
+  menampilkan kode QR simulasi berlabel jelas selama `QRIS_PAYLOAD`
+  belum diisi (lihat bagian QRIS di atas).
 - File desain sablon dan lampiran kontak dicatat namanya di database.
   Preview gambar kecil dapat tampil selama sesi browser, tetapi file asli
   tidak disimpan permanen di server versi demo ini.
-- Login Google/Facebook pada desain ditampilkan sebagai pilihan visual;
-  autentikasi yang aktif adalah email/username dan kata sandi.
+- Login Google memakai OAuth asli setelah `GOOGLE_CLIENT_ID` dan
+  `GOOGLE_CLIENT_SECRET` diisi (lihat bagian Login dengan Google di
+  atas). Login Facebook masih pilihan visual; autentikasi lain yang
+  aktif adalah email/username dan kata sandi.
 - Untuk mengosongkan data dan mulai dari awal, hentikan server, hapus
   `diariz.db`, lalu jalankan ulang `node server.js`.
