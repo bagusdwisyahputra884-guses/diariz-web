@@ -780,3 +780,20 @@ body.admin-mode .topbar,body.admin-mode .header,body.admin-mode .footer{display:
   .card-colors span{display:none}
 }
 @media print{.floating-chat{display:none!important}}
+
+/* Unggah foto produk di panel admin */
+.photo-upload{border:1.5px dashed var(--orange);background:#fffaf4;border-radius:var(--r);padding:26px 22px;text-align:center;cursor:pointer;transition:background .15s,border-color .15s}
+.photo-upload:hover,.photo-upload:focus-visible{background:var(--peach);outline:none}
+.photo-upload.drag{background:var(--peach);border-color:var(--navy)}
+.photo-upload svg{width:34px;height:34px;margin:0 auto 10px;fill:none;stroke:var(--orange);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.photo-upload b{display:block;color:var(--navy);margin-bottom:6px}
+.photo-upload p{color:var(--muted);font-size:13px;line-height:1.6;margin:0 auto 14px;max-width:460px}
+.photo-selected{display:flex;gap:16px;align-items:center;border:1px solid var(--line);background:#fff;border-radius:var(--r);padding:14px}
+.photo-selected img{width:92px;height:92px;object-fit:cover;border-radius:10px;background:var(--cream);flex:none}
+.photo-selected-info{min-width:0;flex:1}
+.photo-selected-info b{display:block;color:var(--navy);overflow-wrap:anywhere}
+.photo-selected-info span{display:block;color:var(--muted);font-size:13px;margin-top:4px;line-height:1.5}
+.photo-selected-actions{display:flex;flex-direction:column;gap:8px;flex:none}
+.photo-remove{background:var(--red-bg);color:var(--red)}
+.order-thumb{width:56px;height:56px;object-fit:cover;border-radius:10px;background:var(--cream);flex:none}
+@media (max-width:640px){.photo-selected{align-items:flex-start;flex-wrap:wrap}.photo-selected-actions{flex-direction:row}}

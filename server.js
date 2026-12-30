@@ -146,7 +146,12 @@ const hash = (pw) => { const s = crypto.randomBytes(16).toString('hex'); return 
 const verify = (pw, stored) => { try { const [s,h]=String(stored).split(':'); return crypto.timingSafeEqual(Buffer.from(h,'hex'), crypto.scryptSync(pw,s,64)); } catch { return false; } };
 const code = (p) => { const d=new Date(); const st=String(d.getFullYear()).slice(2)+String(d.getMonth()+1).padStart(2,'0')+String(d.getDate()).padStart(2,'0'); return `${p}-${st}-${Math.floor(1000+Math.random()*9000)}`; };
 const json = (res, status, data) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(data)); };
-const body = (req) => new Promise((resolve) => { let d = ''; req.on('data', c => d += c); req.on('end', () => { try { resolve(d ? JSON.parse(d) : {}); } catch { resolve({}); } }); });
+const body = (req, maxBytes = 0) => new Promise((resolve) => {
+  let d = '', size = 0, tooLarge = false;
+  req.on('data', c => { size += c.length; if (maxBytes && size > maxBytes) { tooLarge = true; return; } d += c; });
+  req.on('end', () => { if (tooLarge) return resolve(null); try { resolve(d ? JSON.parse(d) : {}); } catch { resolve({}); } });
+  req.on('error', () => resolve(null));
+});
 // Token bertanda tangan (stateless): tetap valid walau request dilayani instance
 // serverless lain yang databasenya baru, misalnya di Vercel.
 const SESSION_SECRET = process.env.SESSION_SECRET || 'diariz-clothing-demo-secret';
@@ -198,6 +203,36 @@ async function authUser(req) {
   return await db.get('SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=?', t) || null;
 }
 const pubUser = (u) => u && ({ id: u.id, name: u.name, email: u.email, phone: u.phone, address: u.address, role: u.role });
+
+// ---------- foto produk unggahan admin ----------
+// Foto yang dipilih admin dari perangkatnya dikompresi di browser lalu
+// disimpan permanen di database (Turso online / SQLite lokal) sebagai
+// base64 pada tabel product_images. products.image diisi path
+// foto/unggahan/<id>.jpg dan server menyajikan isinya dari database,
+// jadi foto tidak hilang saat instance Vercel berganti.
+const UPLOAD_IMAGE_MAX_BYTES = 1024 * 1024; // hasil kompresi browser < ~700 KB
+const UPLOAD_IMAGE_TYPES = {
+  'image/jpeg': { ext: 'jpg', magic: (b) => b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff },
+  'image/png': { ext: 'png', magic: (b) => b.length > 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 },
+  'image/webp': { ext: 'webp', magic: (b) => b.length > 12 && b.toString('ascii', 0, 4) === 'RIFF' && b.toString('ascii', 8, 12) === 'WEBP' },
+};
+const uploadedImageId = (imagePath) => {
+  const m = String(imagePath || '').match(/^foto\/unggahan\/(\d+)\.(?:jpg|png|webp)$/);
+  return m ? Number(m[1]) : null;
+};
+async function cleanupUploadedImage(imagePath) {
+  const id = uploadedImageId(imagePath);
+  if (!id) return;
+  const used = await db.get('SELECT id FROM products WHERE image=? LIMIT 1', imagePath);
+  if (!used) await db.run('DELETE FROM product_images WHERE id=?', id);
+}
+async function validProductImage(imagePath) {
+  const value = String(imagePath || '');
+  const uploadedId = uploadedImageId(value);
+  if (uploadedId) return Boolean(await db.get('SELECT id FROM product_images WHERE id=?', uploadedId));
+  // Foto bawaan desain: path relatif sederhana di bawah foto/, tanpa '..'.
+  return /^foto\/[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*\.(?:jpg|png|webp)$/.test(value) && !value.includes('..');
+}
 
 // ---------- Login dengan Google (OAuth 2.0) ----------
 // Aktif hanya bila GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET diisi lewat
@@ -745,6 +780,7 @@ const initPromise = (async () => {
     ['custom_print_requests','design_file',"TEXT DEFAULT ''"],
     ['custom_print_requests','project_name',"TEXT DEFAULT ''"],
     ['users','google_id',"TEXT DEFAULT ''"],
+    ['order_items','image',"TEXT DEFAULT ''"],
   ]);
   try {
     await db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_id ON users(google_id) WHERE google_id <> ''");
@@ -943,7 +979,7 @@ async function api(req, res, url) {
 
   if (p === '/api/orders' && m === 'POST') {
     if (needLogin()) return; const b = await body(req);
-    let items = await db.all('SELECT c.*,p.name,p.price FROM cart_items c JOIN products p ON p.id=c.product_id WHERE c.user_id=?', user.id);
+    let items = await db.all('SELECT c.*,p.name,p.price,p.image FROM cart_items c JOIN products p ON p.id=c.product_id WHERE c.user_id=?', user.id);
     if (!items.length && Array.isArray(b.items)) {
       // Keranjang utama disimpan browser agar stabil di serverless. Harga dan
       // nama tetap diambil dari katalog server, bukan dipercaya dari client.
@@ -955,7 +991,7 @@ async function api(req, res, url) {
         const color = String(raw.color || (prod.colors.split(',')[0] || 'Navy').trim());
         if (!prod.sizes.split(',').map(x => x.trim()).includes(size)) continue;
         if (!prod.colors.split(',').map(x => x.trim()).includes(color)) continue;
-        items.push({ product_id: prod.id, name: prod.name, price: prod.price, size, color, qty: Math.max(1, Math.min(999, Number(raw.qty) || 1)) });
+        items.push({ product_id: prod.id, name: prod.name, price: prod.price, image: prod.image, size, color, qty: Math.max(1, Math.min(999, Number(raw.qty) || 1)) });
       }
     }
     if (!items.length) return json(res, 400, { error: 'Keranjang kosong.' });
@@ -966,15 +1002,15 @@ async function api(req, res, url) {
     const discount = (b.promo || '').toUpperCase() === 'DIARIZ40' ? Math.min(PROMO_DISCOUNT, subtotal) : 0;
     const total = subtotal + shipping - discount;
     const r = await db.run('INSERT INTO orders(code,user_id,customer_name,phone,email,address,postal_code,note,courier,subtotal,shipping,discount,total,status,payment_method) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', code('DRZ'), user.id, b.name, b.phone, b.email, b.address, b.postal_code, b.note || '', b.courier || 'JNE REG', subtotal, shipping, discount, total, 'menunggu_bayar', b.payment_method || 'BCA Virtual Account');
-    const insI = ((...args) => db.run('INSERT INTO order_items(order_id,product_id,product_name,size,color,price,qty) VALUES(?,?,?,?,?,?,?)', ...args));
-    for (const i of items) { await insI(r.lastInsertRowid, i.product_id, i.name, i.size, i.color, i.price, i.qty); await db.run('UPDATE products SET stock=MAX(0,stock-?),sold=sold+? WHERE id=?', i.qty, i.qty, i.product_id); await db.run('UPDATE product_variants SET stock=MAX(0,stock-?) WHERE product_id=? AND size=? AND color=?', i.qty, i.product_id, i.size, i.color); }
+    const insI = ((...args) => db.run('INSERT INTO order_items(order_id,product_id,product_name,size,color,price,qty,image) VALUES(?,?,?,?,?,?,?,?)', ...args));
+    for (const i of items) { await insI(r.lastInsertRowid, i.product_id, i.name, i.size, i.color, i.price, i.qty, i.image || ''); await db.run('UPDATE products SET stock=MAX(0,stock-?),sold=sold+? WHERE id=?', i.qty, i.qty, i.product_id); await db.run('UPDATE product_variants SET stock=MAX(0,stock-?) WHERE product_id=? AND size=? AND color=?', i.qty, i.product_id, i.size, i.color); }
     await db.run('DELETE FROM cart_items WHERE user_id=?', user.id);
-    const created = await db.get('SELECT * FROM orders WHERE id=?', r.lastInsertRowid); created.items = await db.all('SELECT * FROM order_items WHERE order_id=?', created.id); return json(res, 201, created);
+    const created = await db.get('SELECT * FROM orders WHERE id=?', r.lastInsertRowid); created.items = await db.all("SELECT oi.*, COALESCE(NULLIF(oi.image,''), p.image, '') AS image FROM order_items oi LEFT JOIN products p ON p.id=oi.product_id WHERE oi.order_id=?", created.id); return json(res, 201, created);
   }
   if (p === '/api/orders' && m === 'GET') {
     if (needLogin()) return;
     const rows = await db.all('SELECT * FROM orders WHERE user_id=? ORDER BY id DESC', user.id);
-    for (const o of rows) o.items = await db.all('SELECT * FROM order_items WHERE order_id=?', o.id);
+    for (const o of rows) o.items = await db.all("SELECT oi.*, COALESCE(NULLIF(oi.image,''), p.image, '') AS image FROM order_items oi LEFT JOIN products p ON p.id=oi.product_id WHERE oi.order_id=?", o.id);
     return json(res, 200, rows);
   }
   const orderMatch = p.match(/^\/api\/orders\/(\d+)$/);
@@ -982,7 +1018,7 @@ async function api(req, res, url) {
     if (needLogin()) return;
     const o = await db.get('SELECT * FROM orders WHERE id=? AND (user_id=? OR ?=\'admin\')', orderMatch[1], user.id, user.role);
     if (!o) return json(res, 404, { error: 'Pesanan tidak ditemukan.' });
-    o.items = await db.all('SELECT * FROM order_items WHERE order_id=?', o.id);
+    o.items = await db.all("SELECT oi.*, COALESCE(NULLIF(oi.image,''), p.image, '') AS image FROM order_items oi LEFT JOIN products p ON p.id=oi.product_id WHERE oi.order_id=?", o.id);
     o.payment = await db.get('SELECT * FROM payments WHERE order_id=? ORDER BY id DESC', o.id) || null;
     return json(res, 200, o);
   }
@@ -1039,6 +1075,37 @@ async function api(req, res, url) {
   // ---------- admin ----------
   if (p.startsWith('/api/admin/')) {
     if (needAdmin()) return;
+    if (p === '/api/admin/product-images' && m === 'POST') {
+      const b = await body(req, 2 * 1024 * 1024);
+      if (!b) return json(res, 413, { error: 'Foto terlalu besar. Pilih gambar lain atau perkecil dulu, ya.' });
+      let mime = String(b.mime || '').toLowerCase();
+      let data = String(b.data || '');
+      const dataUrl = String(b.data_url || '').match(/^data:([^;,]+);base64,([A-Za-z0-9+/=\s]+)$/);
+      if (dataUrl) { mime = dataUrl[1].toLowerCase(); data = dataUrl[2]; }
+      const type = UPLOAD_IMAGE_TYPES[mime];
+      if (!type) return json(res, 400, { error: 'File harus berupa gambar JPG, PNG, atau WebP.' });
+      data = data.replace(/\s+/g, '');
+      if (!data || data.length % 4 === 1 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data))
+        return json(res, 400, { error: 'Isi foto tidak terbaca. Coba pilih gambar lain.' });
+      const bytes = Buffer.from(data, 'base64');
+      if (bytes.length > UPLOAD_IMAGE_MAX_BYTES)
+        return json(res, 413, { error: 'Foto hasil kompresi masih terlalu besar (maksimal 1 MB). Pilih gambar yang lebih kecil.' });
+      if (!type.magic(bytes))
+        return json(res, 400, { error: 'File itu bukan gambar yang valid. Pilih foto JPG, PNG, atau WebP.' });
+      const r = await db.run('INSERT INTO product_images(mime,data,byte_size) VALUES(?,?,?)', mime, bytes.toString('base64'), bytes.length);
+      return json(res, 201, { id: r.lastInsertRowid, path: `foto/unggahan/${r.lastInsertRowid}.${type.ext}`, mime, byte_size: bytes.length });
+    }
+    const uploadedMatch = p.match(/^\/api\/admin\/product-images\/(\d+)$/);
+    if (uploadedMatch && m === 'DELETE') {
+      const row = await db.get('SELECT id,mime FROM product_images WHERE id=?', uploadedMatch[1]);
+      if (!row) return json(res, 404, { error: 'Foto unggahan tidak ditemukan.' });
+      const ext = (UPLOAD_IMAGE_TYPES[row.mime] || {}).ext || 'jpg';
+      const imagePath = `foto/unggahan/${row.id}.${ext}`;
+      if (await db.get('SELECT id FROM products WHERE image=? LIMIT 1', imagePath))
+        return json(res, 409, { error: 'Foto masih dipakai produk, jadi tidak dihapus.' });
+      await db.run('DELETE FROM product_images WHERE id=?', row.id);
+      return json(res, 200, { ok: true });
+    }
     if (p === '/api/admin/dashboard') {
       const sales = (await db.get("SELECT COALESCE(SUM(total),0) s FROM orders WHERE status NOT IN ('menunggu_bayar','dibatalkan')")).s;
       const weekly = await db.all("SELECT date(created_at) d, SUM(total) s FROM orders WHERE status NOT IN ('menunggu_bayar','dibatalkan') AND date(created_at) >= date('now','localtime','-6 days') GROUP BY date(created_at) ORDER BY d");
@@ -1061,6 +1128,7 @@ async function api(req, res, url) {
       if (!b.name || !b.sku || !b.category || !Number(b.price)) return json(res, 400, { error: 'Nama, SKU, kategori, dan harga jual wajib diisi.' });
       if (!Number(b.weight)) return json(res, 400, { error: 'Berat wajib diisi untuk menghitung ongkos kirim.' });
       if (await db.get('SELECT id FROM products WHERE sku=?', b.sku)) return json(res, 409, { error: 'SKU sudah dipakai produk lain.' });
+      if (b.image && !(await validProductImage(b.image))) return json(res, 400, { error: 'Foto produk tidak valid. Unggah ulang fotonya atau pilih foto bawaan.' });
       const r = await db.run('INSERT INTO products(sku,name,category,display_category,filter_category,price,compare_price,price_label,stock,sizes,colors,image,badge,description,status,weight,rating,review_count) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', b.sku, b.name, b.category, b.category, b.filter_category || b.category, Number(b.price), Number(b.compare_price) || 0, b.price_label || '', Number(b.stock) || 0, b.sizes || 'S,M,L,XL,XXL', b.colors || 'Navy,Putih,Hitam', b.image || 'foto/classic-navy-model.jpg', b.badge || '', b.description || '', b.status || 'aktif', Number(b.weight), 4.9, 0);
       return json(res, 201, await db.get('SELECT * FROM products WHERE id=?', r.lastInsertRowid));
     }
@@ -1075,10 +1143,14 @@ async function api(req, res, url) {
       const b = await body(req); const cur = await db.get('SELECT * FROM products WHERE id=?', apMatch[1]);
       if (!cur) return json(res, 404, { error: 'Produk tidak ditemukan.' });
       if (b.weight !== undefined && !Number(b.weight)) return json(res, 400, { error: 'Berat wajib diisi untuk menghitung ongkos kirim.' });
+      if (b.image !== undefined && !(await validProductImage(b.image))) return json(res, 400, { error: 'Foto produk tidak valid. Unggah ulang fotonya atau pilih foto bawaan.' });
       await db.run('UPDATE products SET sku=?,name=?,category=?,display_category=?,filter_category=?,price=?,compare_price=?,price_label=?,stock=?,sizes=?,colors=?,image=?,badge=?,description=?,status=?,weight=? WHERE id=?', b.sku ?? cur.sku, b.name ?? cur.name, b.category ?? cur.category, b.category ?? cur.display_category, b.filter_category ?? cur.filter_category, Number(b.price ?? cur.price), Number(b.compare_price ?? cur.compare_price), b.price_label ?? cur.price_label, Number(b.stock ?? cur.stock), b.sizes ?? cur.sizes, b.colors ?? cur.colors, b.image ?? cur.image, b.badge ?? cur.badge, b.description ?? cur.description, b.status ?? cur.status, Number(b.weight ?? cur.weight), apMatch[1]);
-      return json(res, 200, await db.get('SELECT * FROM products WHERE id=?', apMatch[1]));
+      const updated = await db.get('SELECT * FROM products WHERE id=?', apMatch[1]);
+      if (cur.image !== updated.image) await cleanupUploadedImage(cur.image);
+      return json(res, 200, updated);
     }
     if (apMatch && m === 'DELETE') {
+      const cur = await db.get('SELECT image FROM products WHERE id=?', apMatch[1]);
       const ordered = (await db.get('SELECT COUNT(*) c FROM order_items WHERE product_id=?', apMatch[1])).c;
       if (ordered > 0) { await db.run("UPDATE products SET status='nonaktif' WHERE id=?", apMatch[1]);
         return json(res, 200, { ok: true, deactivated: true, message: 'Produk pernah dipesan, jadi dinonaktifkan agar riwayat transaksi tetap tersimpan.' }); }
@@ -1086,6 +1158,7 @@ async function api(req, res, url) {
       await db.run('DELETE FROM favorites WHERE product_id=?', apMatch[1]);
       await db.run('DELETE FROM cart_items WHERE product_id=?', apMatch[1]);
       await db.run('DELETE FROM products WHERE id=?', apMatch[1]);
+      if (cur) await cleanupUploadedImage(cur.image);
       return json(res, 200, { ok: true, message: 'Produk dihapus.' });
     }
     if (p === '/api/admin/variants' && m === 'GET')
@@ -1106,7 +1179,7 @@ async function api(req, res, url) {
     }
     if (p === '/api/admin/orders' && m === 'GET') {
       const rows = await db.all('SELECT * FROM orders ORDER BY id DESC');
-      for (const o of rows) { o.items = await db.all('SELECT * FROM order_items WHERE order_id=?', o.id); o.payment = await db.get('SELECT * FROM payments WHERE order_id=? ORDER BY id DESC', o.id) || null; }
+      for (const o of rows) { o.items = await db.all("SELECT oi.*, COALESCE(NULLIF(oi.image,''), p.image, '') AS image FROM order_items oi LEFT JOIN products p ON p.id=oi.product_id WHERE oi.order_id=?", o.id); o.payment = await db.get('SELECT * FROM payments WHERE order_id=? ORDER BY id DESC', o.id) || null; }
       return json(res, 200, rows);
     }
     const aoMatch = p.match(/^\/api\/admin\/orders\/(\d+)\/status$/);
@@ -1159,6 +1232,18 @@ const server = http.createServer(async (req, res) => {
       return json(res, ok ? 200 : 500, { ok, mode: USE_TURSO ? 'turso' : 'sqlite-lokal', urlHost: USE_TURSO ? TURSO_URL.replace(/^libsql:\/\//, '').split('/')[0] : null, tokenLength: TURSO_TOKEN.length, error });
     }
     await initPromise;
+    const uploadedFile = url.pathname.match(/^\/foto\/unggahan\/(\d+)\.(jpg|png|webp)$/);
+    if (uploadedFile) {
+      const row = await db.get('SELECT mime,data FROM product_images WHERE id=?', uploadedFile[1]);
+      if (!row) return json(res, 404, { error: 'Foto produk tidak ditemukan.' });
+      const bytes = Buffer.from(row.data, 'base64');
+      res.writeHead(200, {
+        'Content-Type': row.mime, 'Content-Length': bytes.length,
+        'Cache-Control': 'public, max-age=31536000, immutable',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      return res.end(req.method === 'HEAD' ? undefined : bytes);
+    }
     if (url.pathname.startsWith('/api/')) return await api(req, res, url);
     let file = url.pathname.startsWith('/foto/')
       ? path.join(ROOT, 'assets', 'images', url.pathname.slice('/foto/'.length))

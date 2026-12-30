@@ -205,7 +205,13 @@ langsung ke `#/admin`.
 - Ringkasan bisnis: penjualan tercatat, pesanan, permintaan sablon,
   varian stok kritis, grafik tujuh hari, dan pesanan terbaru.
 - Manajemen produk: cari/filter, tambah, edit, lihat, hapus/nonaktifkan,
-  serta preview kartu katalog.
+  serta preview kartu katalog. Saat tambah/edit produk, admin bisa
+  mengunggah foto sendiri dari HP/laptop (klik area foto atau seret
+  file-nya); foto diperkecil otomatis di browser (maks. sekitar 1200 px,
+  JPEG, target di bawah 700 KB) lalu tersimpan permanen di database —
+  Turso Cloud saat online, SQLite saat lokal — sehingga tampil di
+  katalog, detail, keranjang, checkout, dan pesanan. Foto bawaan desain
+  tetap bisa dipilih dari dropdown bila tidak mengunggah foto.
 - Manajemen stok per varian dan riwayat penyesuaian.
 - Manajemen pesanan dan detail pesanan, termasuk ubah status.
 - Manajemen sablon, detail permintaan, preview desain, persetujuan/revisi,

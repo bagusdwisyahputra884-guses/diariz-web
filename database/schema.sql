@@ -38,6 +38,13 @@ CREATE TABLE IF NOT EXISTS products (
   status TEXT DEFAULT 'aktif', -- aktif | draf | nonaktif
   created_at TEXT DEFAULT (datetime('now','localtime'))
 );
+CREATE TABLE IF NOT EXISTS product_images (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  mime TEXT NOT NULL,
+  data TEXT NOT NULL, -- isi gambar terkompresi, dikodekan base64
+  byte_size INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
 CREATE TABLE IF NOT EXISTS product_reviews (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   product_id INTEGER NOT NULL REFERENCES products(id),
@@ -91,7 +98,8 @@ CREATE TABLE IF NOT EXISTS order_items (
   size TEXT DEFAULT 'L',
   color TEXT DEFAULT 'Navy',
   price INTEGER NOT NULL,
-  qty INTEGER NOT NULL
+  qty INTEGER NOT NULL,
+  image TEXT DEFAULT '' -- foto produk saat pesanan dibuat
 );
 CREATE TABLE IF NOT EXISTS payments (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

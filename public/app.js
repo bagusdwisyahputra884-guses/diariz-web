@@ -46,6 +46,9 @@ const PRODUCT_COLOR_IMAGES = {
   5: { Navy: 'foto/navy-hoodie-back.jpg', Abu: 'foto/variants/hoodie-grey-back.jpg' },
 };
 function productColorImage(p, color) {
+  // Foto unggahan admin adalah foto utama produk itu untuk semua warna;
+  // pemetaan warna bawaan hanya untuk produk desain lama (id 1-5).
+  if (String(p.image || '').startsWith('foto/unggahan/')) return p.image;
   return (PRODUCT_COLOR_IMAGES[p.id] || {})[color] || p.image;
 }
 function colorDotsHtml(p) {
@@ -1574,6 +1577,7 @@ async function viewPayment(orderId) {
     summaryRows: summaryHtml({ subtotal: o.subtotal, shipping: o.shipping, discount: o.discount, total: o.total,
       qtyLabel: `${totalQty} barang`, discountLabel: 'Diskon Member', note: 'Tanpa diskon. Sudah termasuk pajak.' }),
     productHtml: o.items.map(i => `<div class="order-item" style="border:0;padding:10px 0">
+      ${i.image ? `<img class="order-thumb" src="${esc(i.image)}" alt="${esc(i.product_name)}">` : ''}
       <div><b>${esc(i.product_name)}</b><span>Ukuran ${esc(i.size)} · ${esc(i.color)} · ${i.qty} barang</span></div>
       <span class="price">${rp(i.price)}</span></div>
       <p class="small muted">${esc(i.product_name)} · ${esc(i.size)} · ${i.qty} pcs</p>`).join(''),
@@ -1836,6 +1840,7 @@ async function viewOrderDetail(id) {
         <section class="panel">
           <h3>Produk pesanan</h3>
           ${o.items.map(i => `<div class="order-item">
+            ${i.image ? `<img class="order-thumb" src="${esc(i.image)}" alt="${esc(i.product_name)}">` : ''}
             <div><b>${esc(i.product_name)}</b><span>Ukuran ${esc(i.size)} · ${esc(i.color)} · ${i.qty} barang</span></div>
             <span class="price">${rp(i.price * i.qty)}</span>
           </div>`).join('')}
@@ -3622,8 +3627,27 @@ async function viewAdminProductForm(id = null) {
             <input id="pfSizes" type="text" value="${esc(p.sizes)}" placeholder="S,M,L,XL,XXL"></div>
           <div class="field"><label class="flabel" for="pfColors">Warna tersedia</label>
             <input id="pfColors" type="text" value="${esc(p.colors)}" placeholder="Navy,Hitam,Maroon,Olive,Krem"></div>
-          <div class="field span2"><label class="flabel" for="pfImage">Foto produk dari desain</label>
-            <select id="pfImage">${images.map(img => `<option value="foto/${img}" ${p.image === 'foto/' + img ? 'selected' : ''}>${img}</option>`).join('')}</select></div>
+          <div class="field span2"><label class="flabel" id="pfUploadLabel">Foto produk dari perangkatmu</label>
+            <div class="photo-upload" id="pfDrop" role="button" tabindex="0" aria-labelledby="pfUploadLabel pfUploadHelp">
+              ${icon('upload')}
+              <b>Klik untuk memilih foto, atau seret foto ke sini</b>
+              <p id="pfUploadHelp">JPG, PNG, atau WebP dari HP/laptop, maksimal 12 MB. Foto diperkecil otomatis agar ringan, lalu tersimpan permanen di database.</p>
+              <span class="dropzone-btn">Pilih foto</span>
+            </div>
+            <input id="pfFile" type="file" accept="image/*" hidden>
+            <div class="photo-selected" id="pfSelected" hidden>
+              <img id="pfSelectedImg" alt="Pratinjau foto produk pilihan">
+              <div class="photo-selected-info"><b id="pfSelectedName"></b><span id="pfSelectedSize"></span></div>
+              <div class="photo-selected-actions">
+                <button type="button" class="btn btn-outline-navy btn-sm" id="pfReplace">Ganti foto</button>
+                <button type="button" class="btn btn-sm photo-remove" id="pfRemove">Hapus</button>
+              </div>
+            </div>
+            <p class="field-help" id="pfUploadMsg" role="status"></p>
+          </div>
+          <div class="field span2"><label class="flabel" for="pfImage">Atau foto bawaan desain</label>
+            <select id="pfImage">${images.map(img => `<option value="foto/${img}" ${p.image === 'foto/' + img ? 'selected' : ''}>${img}</option>`).join('')}</select>
+            <p class="field-help">Bila foto dari perangkat dipilih, foto itulah yang dipakai dan pilihan ini diabaikan.</p></div>
           <div class="field span2"><label class="flabel" for="pfDescription">Deskripsi</label>
             <textarea id="pfDescription" placeholder="Bahan, potongan, dan keunggulan produk…">${esc(p.description || '')}</textarea></div>
         </div>
@@ -3649,10 +3673,113 @@ async function viewAdminProductForm(id = null) {
           <a class="link-btn" href="#/admin/stok" style="display:inline-block;margin-top:14px">Kelola stok varian →</a>` : ''}
       </aside>
     </div></form>`);
+  // Foto unggahan: existingUpload = foto unggahan yang sudah tersimpan pada
+  // produk ini; pickedPhoto = foto baru dari perangkat (sudah terkompresi,
+  // belum diunggah ke server sampai tombol simpan ditekan).
+  let existingUpload = String(p.image || '').startsWith('foto/unggahan/') ? p.image : '';
+  let pickedPhoto = null;
+  const pfFile = document.getElementById('pfFile');
+  const pfDrop = document.getElementById('pfDrop');
+  const pfSelected = document.getElementById('pfSelected');
+  const pfUploadMsg = document.getElementById('pfUploadMsg');
+  const fmtBytes = (n) => n >= 1024 * 1024 ? (n / 1024 / 1024).toFixed(1).replace('.', ',') + ' MB'
+    : Math.max(1, Math.round(n / 1024)) + ' KB';
+  function renderPickedPhoto() {
+    const show = pickedPhoto || existingUpload;
+    pfSelected.hidden = !show;
+    pfDrop.hidden = Boolean(show);
+    if (pickedPhoto) {
+      document.getElementById('pfSelectedImg').src = pickedPhoto.dataUrl;
+      document.getElementById('pfSelectedName').textContent = pickedPhoto.name;
+      document.getElementById('pfSelectedSize').textContent =
+        `${fmtBytes(pickedPhoto.originalSize)} → ${fmtBytes(pickedPhoto.size)} setelah diperkecil · ${pickedPhoto.width}×${pickedPhoto.height} px`;
+    } else if (existingUpload) {
+      document.getElementById('pfSelectedImg').src = existingUpload;
+      document.getElementById('pfSelectedName').textContent = 'Foto unggahan saat ini';
+      document.getElementById('pfSelectedSize').textContent = 'Tersimpan permanen di database. Ganti bila ingin memakai foto lain.';
+    }
+  }
+  async function compressProductPhoto(file) {
+    if (!file.type.startsWith('image/')) throw new Error('File itu bukan gambar. Pilih foto JPG, PNG, atau WebP, ya.');
+    if (file.size > 12 * 1024 * 1024) throw new Error('Foto terlalu besar (maksimal 12 MB). Pilih foto yang lebih kecil.');
+    let bitmap;
+    try {
+      bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    } catch {
+      bitmap = await new Promise((resolve, reject) => {
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+        img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Foto tidak terbaca di browser ini. Coba foto JPG atau PNG.')); };
+        img.src = url;
+      });
+    }
+    const srcW = bitmap.width, srcH = bitmap.height;
+    if (!srcW || !srcH) throw new Error('Foto tidak terbaca. Coba foto lain, ya.');
+    // Perkecil sisi terpanjang ke ~1200px, JPEG ~0.82, target di bawah 700 KB.
+    let maxSide = 1200, quality = 0.82, blob = null, width = 0, height = 0;
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const scale = Math.min(1, maxSide / Math.max(srcW, srcH));
+      width = Math.max(1, Math.round(srcW * scale));
+      height = Math.max(1, Math.round(srcH * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = width; canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#fffaf4'; // latar krem untuk PNG transparan
+      ctx.fillRect(0, 0, width, height);
+      ctx.drawImage(bitmap, 0, 0, width, height);
+      blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', quality));
+      if (!blob) throw new Error('Foto gagal diproses. Coba foto lain, ya.');
+      if (blob.size <= 700 * 1024) break;
+      if (quality > 0.62) quality -= 0.1; else maxSide = Math.round(maxSide * 0.8);
+    }
+    if (bitmap.close) bitmap.close();
+    const dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error('Foto gagal dibaca. Coba lagi, ya.'));
+      reader.readAsDataURL(blob);
+    });
+    return { dataUrl, name: file.name, originalSize: file.size, size: blob.size, width, height };
+  }
+  async function pickProductPhoto(file) {
+    if (!file) return;
+    pfUploadMsg.textContent = 'Memproses foto…';
+    try {
+      pickedPhoto = await compressProductPhoto(file);
+      pfUploadMsg.textContent = 'Foto siap. Tekan tombol simpan di bawah agar produk dan fotonya tersimpan.';
+    } catch (err) {
+      pickedPhoto = null;
+      pfUploadMsg.textContent = '';
+      toast(err.message, { error: true });
+    }
+    renderPickedPhoto();
+    syncPreview();
+  }
+  pfDrop.onclick = () => pfFile.click();
+  pfDrop.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pfFile.click(); } };
+  ['dragenter', 'dragover'].forEach(ev => pfDrop.addEventListener(ev, e => { e.preventDefault(); pfDrop.classList.add('drag'); }));
+  ['dragleave', 'drop'].forEach(ev => pfDrop.addEventListener(ev, e => { e.preventDefault(); pfDrop.classList.remove('drag'); }));
+  pfDrop.addEventListener('drop', e => pickProductPhoto(e.dataTransfer.files[0]));
+  pfFile.onchange = () => { pickProductPhoto(pfFile.files[0]); pfFile.value = ''; };
+  document.getElementById('pfReplace').onclick = () => pfFile.click();
+  document.getElementById('pfRemove').onclick = () => {
+    pickedPhoto = null; existingUpload = '';
+    pfUploadMsg.textContent = 'Foto unggahan dihapus dari pilihan. Produk akan memakai foto bawaan di bawah.';
+    renderPickedPhoto(); syncPreview();
+  };
+  document.getElementById('pfImage').addEventListener('change', () => {
+    if (pickedPhoto || existingUpload) {
+      pickedPhoto = null; existingUpload = '';
+      pfUploadMsg.textContent = 'Memakai foto bawaan desain yang dipilih.';
+      renderPickedPhoto();
+    }
+  });
   const syncPreview = () => {
     document.getElementById('previewName').textContent = document.getElementById('pfNameAdmin').value || 'Nama produk';
     document.getElementById('previewCategory').textContent = document.getElementById('pfCategory').value || 'Kategori';
-    document.getElementById('previewImage').src = document.getElementById('pfImage').value;
+    document.getElementById('previewImage').src = pickedPhoto ? pickedPhoto.dataUrl
+      : existingUpload || document.getElementById('pfImage').value;
     const label = document.getElementById('pfPriceLabel').value;
     document.getElementById('previewPrice').innerHTML = `${label ? `<small>${esc(label)} </small>` : ''}${rp(document.getElementById('pfPrice').value)}`;
     const badge = document.getElementById('previewBadge');
@@ -3661,6 +3788,8 @@ async function viewAdminProductForm(id = null) {
   };
   ['pfNameAdmin', 'pfCategory', 'pfImage', 'pfPrice', 'pfPriceLabel', 'pfBadge'].forEach(idInput =>
     document.getElementById(idInput).addEventListener('input', syncPreview));
+  renderPickedPhoto();
+  syncPreview();
   document.getElementById('productForm').onsubmit = async (e) => {
     e.preventDefault();
     const name = document.getElementById('pfNameAdmin'), sku = document.getElementById('pfSku'),
@@ -3674,7 +3803,19 @@ async function viewAdminProductForm(id = null) {
     if (!Number(weight.value)) { fieldError(weight, 'Berat wajib diisi untuk menghitung ongkos kirim.'); valid = false; }
     if (!valid) return;
     const btn = document.getElementById('productSave');
-    setLoading(btn, true, 'Menyimpan…');
+    setLoading(btn, true, pickedPhoto ? 'Mengunggah foto…' : 'Menyimpan…');
+    let uploadedPath = '';
+    if (pickedPhoto) {
+      try {
+        const up = await api('/api/admin/product-images', { method: 'POST', body: { filename: pickedPhoto.name, data_url: pickedPhoto.dataUrl } });
+        uploadedPath = up.path;
+      } catch (err) {
+        toast('Foto gagal diunggah: ' + err.message, { error: true });
+        setLoading(btn, false);
+        return;
+      }
+      setLoading(btn, true, 'Menyimpan…');
+    }
     const payload = {
       name: name.value.trim(), sku: sku.value.trim(), category: category.value.trim(),
       filter_category: document.getElementById('pfFilter').value,
@@ -3682,7 +3823,7 @@ async function viewAdminProductForm(id = null) {
       price_label: document.getElementById('pfPriceLabel').value,
       stock: Number(document.getElementById('pfStock').value) || 0,
       sizes: document.getElementById('pfSizes').value.trim(), colors: document.getElementById('pfColors').value.trim(),
-      image: document.getElementById('pfImage').value, badge: document.getElementById('pfBadge').value,
+      image: uploadedPath || existingUpload || document.getElementById('pfImage').value, badge: document.getElementById('pfBadge').value,
       description: document.getElementById('pfDescription').value.trim(),
       status: document.getElementById('pfStatus').value, weight: Number(weight.value),
     };
@@ -3692,6 +3833,13 @@ async function viewAdminProductForm(id = null) {
       toast(id ? 'Produk berhasil diperbarui.' : 'Produk baru berhasil ditambahkan.');
       location.hash = '#/admin/produk';
     } catch (err) {
+      // Produk gagal disimpan: hapus foto yang baru diunggah agar tidak
+      // menjadi sampah di database. Foto pilihan tetap tampil di form,
+      // jadi Bagus bisa memperbaiki isian lalu menyimpan lagi.
+      if (uploadedPath) {
+        const orphanId = uploadedPath.match(/\/(\d+)\./)?.[1];
+        if (orphanId) api('/api/admin/product-images/' + orphanId, { method: 'DELETE' }).catch(() => {});
+      }
       toast(err.message, { error: true });
       setLoading(btn, false);
     }
@@ -3843,6 +3991,7 @@ async function viewAdminOrderDetail(id) {
         <section class="panel">
           <div class="toolbar-line"><h3 style="margin:0">Produk pesanan</h3>${adminStatus(o.status)}</div>
           ${o.items.map(i => `<div class="order-item">
+            ${i.image ? `<img class="order-thumb" src="${esc(i.image)}" alt="${esc(i.product_name)}">` : ''}
             <div><b>${esc(i.product_name)}</b><span>Ukuran ${esc(i.size)} · ${esc(i.color)} · ${i.qty} barang</span></div>
             <span class="price">${rp(i.price * i.qty)}</span></div>`).join('')}
           ${summaryHtml({ subtotal: o.subtotal, shipping: o.shipping, discount: o.discount, total: o.total,
