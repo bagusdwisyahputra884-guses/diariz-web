@@ -13,6 +13,7 @@
   --ease:cubic-bezier(.22,.61,.21,1);
 }
 *{box-sizing:border-box;margin:0;padding:0}
+[hidden]{display:none!important}
 html{scroll-behavior:smooth}
 body{font-family:var(--body);color:var(--ink);background:var(--white);font-size:15px;line-height:1.55;-webkit-font-smoothing:antialiased}
 body.no-scroll{overflow:hidden}
